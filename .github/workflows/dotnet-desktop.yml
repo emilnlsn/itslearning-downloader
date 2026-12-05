@@ -43,15 +43,23 @@ jobs:
           - rid: linux-x64
             os: ubuntu-latest
             archive: tar.gz
+            executable: ItslearningDownloader
+            playwright_node: .playwright/node/linux-x64/node
           - rid: win-x64
             os: windows-latest
             archive: zip
+            executable: ItslearningDownloader.exe
+            playwright_node: .playwright/node/win32_x64/node.exe
           - rid: osx-arm64
             os: macos-latest
             archive: tar.gz
+            executable: ItslearningDownloader
+            playwright_node: .playwright/node/darwin-arm64/node
           - rid: osx-x64
             os: macos-latest
             archive: tar.gz
+            executable: ItslearningDownloader
+            playwright_node: .playwright/node/darwin-x64/node
 
     steps:
       - name: Checkout
@@ -70,25 +78,65 @@ jobs:
             --configuration Release \
             --runtime "${{ matrix.rid }}" \
             --self-contained true \
+            -p:PublishSingleFile=true \
+            -p:IncludeNativeLibrariesForSelfExtract=true \
+            -p:EnableCompressionInSingleFile=true \
+            -p:DebugType=None \
+            -p:DebugSymbols=false \
+            -p:PlaywrightPlatform="${{ matrix.rid }}" \
             -p:Version="${VERSION}" \
-            --output "publish/${{ matrix.rid }}"
+            --output "publish/${{ matrix.rid }}/ItslearningDownloader"
+
+      - name: Verify publish layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="publish/${{ matrix.rid }}/ItslearningDownloader"
+          ls -la "$OUT"
+          if [[ "${{ matrix.archive }}" == "tar.gz" ]]; then
+            chmod +x "$OUT/${{ matrix.executable }}" "$OUT/${{ matrix.playwright_node }}"
+            test -x "$OUT/${{ matrix.executable }}"
+            test -x "$OUT/${{ matrix.playwright_node }}"
+          fi
+          test -f "$OUT/${{ matrix.executable }}"
+          test -f "$OUT/${{ matrix.playwright_node }}"
+          test -f "$OUT/.playwright/package/cli.js"
+          test ! -e "$OUT/playwright.ps1"
+          LOOSE_FILES=$(find "$OUT" -maxdepth 1 -type f \( -name '*.dll' -o -name '*.so' -o -name '*.dylib' -o -name '*.pdb' \))
+          if [[ -n "$LOOSE_FILES" ]]; then
+            echo "Unexpected loose binaries in publish output:"
+            echo "$LOOSE_FILES"
+            exit 1
+          fi
+          NODE_DIR_COUNT=$(find "$OUT/.playwright/node" -mindepth 1 -maxdepth 1 -type d | wc -l)
+          if [[ "$NODE_DIR_COUNT" -ne 1 ]]; then
+            echo "Expected exactly 1 platform directory under .playwright/node, found $NODE_DIR_COUNT"
+            exit 1
+          fi
 
       - name: Create archive (tar.gz)
         if: matrix.archive == 'tar.gz'
         shell: bash
         run: |
           mkdir -p artifacts
-          tar -czf "artifacts/itslearning-downloader-${GITHUB_REF_NAME}-${{ matrix.rid }}.tar.gz" \
-            -C "publish/${{ matrix.rid }}" .
+          COPYFILE_DISABLE=1 tar -czf "artifacts/itslearning-downloader-${GITHUB_REF_NAME}-${{ matrix.rid }}.tar.gz" \
+            -C "publish/${{ matrix.rid }}" ItslearningDownloader
 
       - name: Create archive (zip)
         if: matrix.archive == 'zip'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          Compress-Archive `
-            -Path "publish/${{ matrix.rid }}/*" `
-            -DestinationPath "artifacts/itslearning-downloader-${env:GITHUB_REF_NAME}-${{ matrix.rid }}.zip"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $sourceDir = (Resolve-Path "publish/${{ matrix.rid }}/ItslearningDownloader").Path
+          $destZip = Join-Path (Resolve-Path "artifacts").Path "itslearning-downloader-${env:GITHUB_REF_NAME}-${{ matrix.rid }}.zip"
+          if (Test-Path $destZip) { Remove-Item $destZip -Force }
+          [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            $sourceDir,
+            $destZip,
+            [System.IO.Compression.CompressionLevel]::Optimal,
+            $true
+          )
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v4

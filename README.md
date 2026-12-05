@@ -8,11 +8,11 @@ Available as both a cross-platform **Desktop app** (Avalonia) and a **CLI**.
 
 Download the latest self-contained build for your OS from the [Releases](https://github.com/emilnlsn/itslearning-downloader/releases/latest) page — no .NET SDK or Git required:
 
-- **Windows (`win-x64`):** Extract the `.zip` and run `ItslearningDownloader.Desktop.exe`.
-- **macOS (`osx-arm64` for Apple Silicon, `osx-x64` for Intel):** Extract the `.tar.gz` and run `./ItslearningDownloader.Desktop`.
-- **Linux (`linux-x64`):** Extract the `.tar.gz` and run `./ItslearningDownloader.Desktop`.
+- **Windows (`win-x64`):** Extract the `.zip` and run `ItslearningDownloader\ItslearningDownloader.exe`.
+- **macOS (`osx-arm64` for Apple Silicon, `osx-x64` for Intel):** Extract the `.tar.gz` and run `./ItslearningDownloader/ItslearningDownloader`.
+- **Linux (`linux-x64`):** Extract the `.tar.gz` and run `./ItslearningDownloader/ItslearningDownloader`.
 
-> **Note:** Releases are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may show a warning on first launch.
+> **Note:** Keep the hidden `.playwright` folder next to the executable if you move the app. Releases are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may show a warning on first launch.
 
 ## First-Time Setup (Desktop App)
 
