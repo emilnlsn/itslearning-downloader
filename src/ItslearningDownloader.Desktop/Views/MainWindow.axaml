@@ -1,0 +1,423 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:ItslearningDownloader.Desktop.ViewModels"
+        x:Class="ItslearningDownloader.Desktop.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="itslearning Downloader"
+        Width="1060"
+        Height="780"
+        MinWidth="760"
+        MinHeight="620"
+        Background="{DynamicResource AppBackgroundBrush}">
+
+  <Grid RowDefinitions="Auto,Auto,Auto,Auto,*" Margin="20" RowSpacing="14">
+
+    <!-- Header & Auth Status -->
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+      <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+        <TextBlock Text="itslearning Downloader" FontSize="22" FontWeight="Bold" />
+        <TextBlock Text="Export lecture plans and attachments to your Obsidian vault"
+                   Classes="muted" />
+      </StackPanel>
+
+      <Border Grid.Column="1"
+              VerticalAlignment="Center"
+              CornerRadius="16"
+              Padding="12,6"
+              BorderThickness="1"
+              IsVisible="{Binding HasSavedSession}"
+              Background="{DynamicResource SuccessSurfaceBrush}"
+              BorderBrush="{DynamicResource SuccessBorderBrush}">
+        <TextBlock Text="{Binding SessionStatusText}"
+                   Foreground="{DynamicResource SuccessTextBrush}"
+                   FontSize="12"
+                   FontWeight="Medium" />
+      </Border>
+
+      <Border Grid.Column="1"
+              VerticalAlignment="Center"
+              CornerRadius="16"
+              Padding="12,6"
+              BorderThickness="1"
+              IsVisible="{Binding !HasSavedSession}"
+              Background="{DynamicResource WarningSurfaceBrush}"
+              BorderBrush="{DynamicResource WarningBorderBrush}">
+        <TextBlock Text="{Binding SessionStatusText}"
+                   Foreground="{DynamicResource WarningTextBrush}"
+                   FontSize="12"
+                   FontWeight="Medium" />
+      </Border>
+
+      <Button Grid.Column="2"
+              Content="Sign In (SSO)"
+              Classes="accent"
+              Command="{Binding SignInCommand}"
+              VerticalAlignment="Center"
+              Padding="16,8" />
+    </Grid>
+
+    <!-- Missing Playwright Chromium Banner -->
+    <Border Grid.Row="1"
+            IsVisible="{Binding IsChromiumMissing}"
+            Background="{DynamicResource WarningSurfaceBrush}"
+            BorderBrush="{DynamicResource WarningBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="8"
+            Padding="14,10">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+          <TextBlock Text="Chromium Browser Required"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource WarningTextBrush}" />
+          <TextBlock Text="{Binding ChromiumStatusText}"
+                     TextWrapping="Wrap"
+                     Foreground="{DynamicResource WarningTextBrush}"
+                     FontSize="12" />
+        </StackPanel>
+        <Button Grid.Column="1"
+                Content="Install Chromium"
+                Command="{Binding InstallChromiumCommand}"
+                VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+
+    <!-- Error Banner -->
+    <Border Grid.Row="2"
+            IsVisible="{Binding HasError}"
+            Background="{DynamicResource ErrorSurfaceBrush}"
+            BorderBrush="{DynamicResource ErrorBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="8"
+            Padding="14,10">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <TextBlock Grid.Column="0"
+                   Text="{Binding ErrorMessage}"
+                   Foreground="{DynamicResource ErrorTextBrush}"
+                   TextWrapping="Wrap"
+                   VerticalAlignment="Center" />
+        <Button Grid.Column="1"
+                Content="Dismiss"
+                Command="{Binding DismissErrorCommand}"
+                VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+
+    <!-- Setup & Configuration Card -->
+    <Border Grid.Row="3" Classes="card">
+      <StackPanel Spacing="12">
+        <TextBlock Text="Setup &amp; Configuration" Classes="section-title" />
+
+        <Grid ColumnDefinitions="150,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="10">
+          <TextBlock Grid.Row="0" Grid.Column="0"
+                     Text="itslearning URL"
+                     VerticalAlignment="Center"
+                     FontWeight="Medium" />
+          <TextBox Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2"
+                   Text="{Binding ItslearningUrl}"
+                   Watermark="https://institution.itslearning.com" />
+
+          <TextBlock Grid.Row="1" Grid.Column="0"
+                     Text="Obsidian Vault Path"
+                     VerticalAlignment="Center"
+                     FontWeight="Medium" />
+          <TextBox Grid.Row="1" Grid.Column="1"
+                   Text="{Binding ObsidianVaultPath}"
+                   Watermark="/path/to/Obsidian/Vault" />
+
+          <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Spacing="8">
+            <Button Content="Browse..." Command="{Binding BrowseVaultCommand}" />
+            <Button Content="Open Vault" Command="{Binding OpenVaultCommand}" />
+            <Button Content="Save" Command="{Binding SaveConfigCommand}" />
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+    </Border>
+
+    <!-- Courses & Sync Split Area -->
+    <Grid Grid.Row="4" ColumnDefinitions="*,16,*" MinHeight="280">
+
+      <!-- Left Card: Course Selection -->
+      <Border Grid.Column="0" Classes="card">
+        <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="10">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock Grid.Column="0" Text="Courses" Classes="section-title" VerticalAlignment="Center" />
+            <Button Grid.Column="1"
+                    Content="Load Courses"
+                    Command="{Binding LoadCoursesCommand}" />
+          </Grid>
+
+          <WrapPanel Grid.Row="1" Orientation="Horizontal" ItemSpacing="16">
+            <CheckBox Content="Include unstarred courses"
+                      IsChecked="{Binding IncludeUnstarredCourses}" />
+            <CheckBox Content="Download attachments"
+                      IsChecked="{Binding DownloadAttachments}" />
+          </WrapPanel>
+
+          <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
+            <Button Grid.Column="0"
+                    Content="Select All"
+                    Command="{Binding SelectAllCoursesCommand}"
+                    Padding="10,4" />
+            <Button Grid.Column="1"
+                    Content="None"
+                    Command="{Binding SelectNoCoursesCommand}"
+                    Padding="10,4" />
+            <TextBlock Grid.Column="2"
+                       Text="{Binding SelectionSummaryText}"
+                       Classes="muted"
+                       HorizontalAlignment="Right"
+                       VerticalAlignment="Center" />
+          </Grid>
+
+          <Border Grid.Row="3"
+                  Background="{DynamicResource SubtleSurfaceBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="8"
+                  Padding="8">
+            <Grid>
+              <TextBlock Text="Click 'Load Courses' to discover your itslearning courses."
+                         Classes="muted"
+                         IsVisible="{Binding !HasCourses}"
+                         HorizontalAlignment="Center"
+                         VerticalAlignment="Center"
+                         TextAlignment="Center"
+                         TextWrapping="Wrap" />
+
+              <ScrollViewer IsVisible="{Binding HasCourses}">
+                <ItemsControl ItemsSource="{Binding Courses}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:CourseItemViewModel">
+                      <Border Padding="6,4" CornerRadius="6">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                          <CheckBox Grid.Column="0"
+                                    IsChecked="{Binding IsSelected}"
+                                    VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
+                          </CheckBox>
+                          <Border Grid.Column="1"
+                                  IsVisible="{Binding IsStarred}"
+                                  Background="{DynamicResource InfoBadgeSurfaceBrush}"
+                                  CornerRadius="10"
+                                  Padding="8,2"
+                                  VerticalAlignment="Center">
+                            <TextBlock Text="{Binding StarBadgeText}"
+                                       Foreground="{DynamicResource InfoBadgeTextBrush}"
+                                       FontSize="11"
+                                       FontWeight="Medium" />
+                          </Border>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Grid>
+          </Border>
+        </Grid>
+      </Border>
+
+      <!-- Right Card: Sync & Progress -->
+      <Border Grid.Column="2" Classes="card">
+        <Grid RowDefinitions="Auto,Auto,Auto,Auto,*" RowSpacing="12">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <TextBlock Grid.Column="0" Text="Sync &amp; Progress" Classes="section-title" VerticalAlignment="Center" />
+            <Button Grid.Column="1"
+                    Content="Sync Selected"
+                    Classes="accent"
+                    Command="{Binding SyncSelectedCommand}" />
+            <Button Grid.Column="2"
+                    Content="Cancel"
+                    Command="{Binding CancelCommand}" />
+          </Grid>
+
+          <StackPanel Grid.Row="1" Spacing="6">
+            <ProgressBar Minimum="0"
+                         Maximum="100"
+                         Value="{Binding ProgressValue}"
+                         IsIndeterminate="{Binding IsProgressIndeterminate}"
+                         Height="8" />
+            <TextBlock Text="{Binding StatusMessage}"
+                       Classes="muted"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+
+          <!-- Summary Badges -->
+          <WrapPanel Grid.Row="2"
+                     Orientation="Horizontal"
+                     IsVisible="{Binding HasSummary}">
+            <Border Classes="badge" Margin="0,0,8,8"
+                    Background="{DynamicResource SuccessSurfaceBrush}"
+                    BorderBrush="{DynamicResource SuccessBorderBrush}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="Notes Created:" FontSize="12" Foreground="{DynamicResource SuccessTextBrush}" />
+                <TextBlock Text="{Binding NotesCreatedCount}" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource SuccessTextBrush}" />
+              </StackPanel>
+            </Border>
+
+            <Border Classes="badge" Margin="0,0,8,8">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="Notes Skipped:" FontSize="12" />
+                <TextBlock Text="{Binding NotesSkippedCount}" FontSize="12" FontWeight="Bold" />
+              </StackPanel>
+            </Border>
+
+            <Border Classes="badge" Margin="0,0,8,8"
+                    Background="{DynamicResource InfoBadgeSurfaceBrush}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="Attachments Downloaded:" FontSize="12" Foreground="{DynamicResource InfoBadgeTextBrush}" />
+                <TextBlock Text="{Binding AttachmentsDownloadedCount}" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource InfoBadgeTextBrush}" />
+              </StackPanel>
+            </Border>
+
+            <Border Classes="badge" Margin="0,0,8,8">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="Attachments Skipped:" FontSize="12" />
+                <TextBlock Text="{Binding AttachmentsSkippedCount}" FontSize="12" FontWeight="Bold" />
+              </StackPanel>
+            </Border>
+
+            <Button Command="{Binding ShowFailuresCommand}"
+                    IsVisible="{Binding HasFailures}"
+                    Background="{DynamicResource ErrorSurfaceBrush}"
+                    BorderBrush="{DynamicResource ErrorBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10,6"
+                    Margin="0,0,8,8">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="Failed:" FontSize="12" Foreground="{DynamicResource ErrorTextBrush}" />
+                <TextBlock Text="{Binding AttachmentsFailedCount}" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource ErrorTextBrush}" />
+              </StackPanel>
+            </Button>
+
+            <Button Command="{Binding ShowFailuresCommand}"
+                    IsVisible="{Binding !HasFailures}"
+                    Background="{DynamicResource SubtleSurfaceBrush}"
+                    BorderBrush="{DynamicResource CardBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10,6"
+                    Margin="0,0,8,8">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="Failed:" FontSize="12" />
+                <TextBlock Text="{Binding AttachmentsFailedCount}" FontSize="12" FontWeight="Bold" />
+              </StackPanel>
+            </Button>
+          </WrapPanel>
+
+          <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <Button Content="Activity Log"
+                      Command="{Binding ShowActivityLogCommand}"
+                      Classes.accent="{Binding IsActivityLogTabSelected}"
+                      Padding="12,5" />
+              <Button Content="{Binding FailuresTabLabel}"
+                      Command="{Binding ShowFailuresCommand}"
+                      Classes.accent="{Binding IsFailuresTabSelected}"
+                      Padding="12,5" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        Spacing="10"
+                        VerticalAlignment="Center"
+                        IsVisible="{Binding IsActivityLogTabSelected}">
+              <CheckBox Content="Issues only"
+                        IsChecked="{Binding ShowOnlyIssuesInLog}"
+                        VerticalAlignment="Center" />
+              <Button Content="Clear"
+                      Command="{Binding ClearLogCommand}"
+                      Padding="10,4" />
+            </StackPanel>
+
+            <Button Grid.Column="1"
+                    Content="Copy Failures"
+                    Command="{Binding CopyFailuresCommand}"
+                    IsVisible="{Binding IsFailuresTabSelected}"
+                    Padding="10,4" />
+          </Grid>
+
+          <Border Grid.Row="4"
+                  Background="{DynamicResource SubtleSurfaceBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="8"
+                  Padding="8">
+            <Grid>
+              <ScrollViewer IsVisible="{Binding IsActivityLogTabSelected}">
+                <ItemsControl ItemsSource="{Binding FilteredActivityLog}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ActivityLogEntry">
+                      <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8" Margin="0,2">
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding FormattedTimestamp}"
+                                   Classes="muted"
+                                   FontFamily="Consolas,Menlo,monospace" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding LevelTag}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   FontFamily="Consolas,Menlo,monospace"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2"
+                                   Text="{Binding Message}"
+                                   FontSize="12"
+                                   TextWrapping="Wrap" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+
+              <Grid IsVisible="{Binding IsFailuresTabSelected}">
+                <TextBlock Text="No failed downloads in the last sync."
+                           Classes="muted"
+                           IsVisible="{Binding !HasFailures}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+
+                <ScrollViewer IsVisible="{Binding HasFailures}">
+                  <ItemsControl ItemsSource="{Binding FailedAttachments}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:FailedAttachmentItemViewModel">
+                        <Border Background="{DynamicResource CardBackgroundBrush}"
+                                BorderBrush="{DynamicResource ErrorBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="10,8"
+                                Margin="0,0,0,8">
+                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                            <StackPanel Grid.Column="0" Spacing="3">
+                              <TextBlock Text="{Binding FileName}"
+                                         FontWeight="SemiBold"
+                                         FontSize="13"
+                                         TextWrapping="Wrap" />
+                              <TextBlock Text="{Binding LocationText}"
+                                         Classes="muted"
+                                         TextWrapping="Wrap" />
+                              <TextBlock Text="{Binding Reason}"
+                                         Foreground="{DynamicResource ErrorTextBrush}"
+                                         FontSize="12"
+                                         TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Content="Open Link"
+                                    Command="{Binding OpenUrlCommand}"
+                                    IsVisible="{Binding HasDownloadUrl}"
+                                    VerticalAlignment="Center"
+                                    Padding="10,4" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
+            </Grid>
+          </Border>
+        </Grid>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>

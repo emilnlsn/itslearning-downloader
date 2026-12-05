@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ItslearningDownloader.Core/ItslearningDownloader.Core.csproj" />
+    <Project Path="src/ItslearningDownloader.Desktop/ItslearningDownloader.Desktop.csproj" />
+    <Project Path="src/ItslearningDownloader/ItslearningDownloader.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ItslearningDownloader.Tests/ItslearningDownloader.Tests.csproj" />
+  </Folder>
+</Solution>

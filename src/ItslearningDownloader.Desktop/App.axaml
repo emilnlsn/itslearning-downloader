@@ -1,0 +1,75 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="ItslearningDownloader.Desktop.App"
+             RequestedThemeVariant="Default">
+
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="AppBackgroundBrush" Color="#F5F7FA" />
+          <SolidColorBrush x:Key="CardBackgroundBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="CardBorderBrush" Color="#E2E8F0" />
+          <SolidColorBrush x:Key="SubtleSurfaceBrush" Color="#F1F5F9" />
+          <SolidColorBrush x:Key="MutedTextBrush" Color="#64748B" />
+          <SolidColorBrush x:Key="SuccessSurfaceBrush" Color="#DCFCE7" />
+          <SolidColorBrush x:Key="SuccessBorderBrush" Color="#86EFAC" />
+          <SolidColorBrush x:Key="SuccessTextBrush" Color="#166534" />
+          <SolidColorBrush x:Key="WarningSurfaceBrush" Color="#FEF3C7" />
+          <SolidColorBrush x:Key="WarningBorderBrush" Color="#FCD34D" />
+          <SolidColorBrush x:Key="WarningTextBrush" Color="#92400E" />
+          <SolidColorBrush x:Key="ErrorSurfaceBrush" Color="#FEE2E2" />
+          <SolidColorBrush x:Key="ErrorBorderBrush" Color="#FCA5A5" />
+          <SolidColorBrush x:Key="ErrorTextBrush" Color="#991B1B" />
+          <SolidColorBrush x:Key="InfoBadgeSurfaceBrush" Color="#E0F2FE" />
+          <SolidColorBrush x:Key="InfoBadgeTextBrush" Color="#075985" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="AppBackgroundBrush" Color="#111827" />
+          <SolidColorBrush x:Key="CardBackgroundBrush" Color="#1F2937" />
+          <SolidColorBrush x:Key="CardBorderBrush" Color="#374151" />
+          <SolidColorBrush x:Key="SubtleSurfaceBrush" Color="#111827" />
+          <SolidColorBrush x:Key="MutedTextBrush" Color="#9CA3AF" />
+          <SolidColorBrush x:Key="SuccessSurfaceBrush" Color="#14532D" />
+          <SolidColorBrush x:Key="SuccessBorderBrush" Color="#22C55E" />
+          <SolidColorBrush x:Key="SuccessTextBrush" Color="#BBF7D0" />
+          <SolidColorBrush x:Key="WarningSurfaceBrush" Color="#78350F" />
+          <SolidColorBrush x:Key="WarningBorderBrush" Color="#F59E0B" />
+          <SolidColorBrush x:Key="WarningTextBrush" Color="#FDE68A" />
+          <SolidColorBrush x:Key="ErrorSurfaceBrush" Color="#7F1D1D" />
+          <SolidColorBrush x:Key="ErrorBorderBrush" Color="#EF4444" />
+          <SolidColorBrush x:Key="ErrorTextBrush" Color="#FECACA" />
+          <SolidColorBrush x:Key="InfoBadgeSurfaceBrush" Color="#0C4A6E" />
+          <SolidColorBrush x:Key="InfoBadgeTextBrush" Color="#BAE6FD" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme />
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="16" />
+    </Style>
+    <Style Selector="Border.badge">
+      <Setter Property="Background" Value="{DynamicResource SubtleSurfaceBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="10,6" />
+    </Style>
+    <Style Selector="TextBlock.section-title">
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.muted">
+      <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+  </Application.Styles>
+
+</Application>
