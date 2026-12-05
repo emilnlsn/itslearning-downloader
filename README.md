@@ -4,29 +4,37 @@ Export lecture plans and attachments from [itslearning](https://itslearning.com)
 
 Available as both a cross-platform **Desktop app** (Avalonia) and a **CLI**.
 
-## Prerequisites
+## Download (Recommended)
+
+Download the latest self-contained build for your OS from the [Releases](https://github.com/emilnlsn/itslearning-downloader/releases/latest) page — no .NET SDK or Git required:
+
+- **Windows (`win-x64`):** Extract the `.zip` and run `ItslearningDownloader.Desktop.exe`.
+- **macOS (`osx-arm64` for Apple Silicon, `osx-x64` for Intel):** Extract the `.tar.gz` and run `./ItslearningDownloader.Desktop`.
+- **Linux (`linux-x64`):** Extract the `.tar.gz` and run `./ItslearningDownloader.Desktop`.
+
+> **Note:** Releases are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may show a warning on first launch.
+
+## First-Time Setup (Desktop App)
+
+1. If prompted that Chromium is missing, click **Install Chromium** (one-time Playwright browser install).
+2. Enter your **itslearning URL** (e.g. `https://institution.itslearning.com`) and select your **Obsidian Vault Path**, then click **Save** (this automatically creates the local `.env` file).
+3. Click **Sign In (SSO)** and complete login in the browser window. Your session is saved locally in `auth.json`.
+4. Click **Load Courses**, choose the courses and options you want, and start syncing.
+
+## Run from Source
+
+### Prerequisites
 
 - [.NET 11 SDK](https://dotnet.microsoft.com/download)
 - Git
 
-## Quick Start (Desktop App)
+### Steps
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/emilnlsn/itslearning-downloader.git
-   cd itslearning-downloader
-   ```
-
-2. Run the desktop application:
-   ```bash
-   dotnet run --project src/ItslearningDownloader.Desktop
-   ```
-
-3. Inside the app:
-   - If prompted that Chromium is missing, click **Install Chromium** (one-time Playwright browser install).
-   - Enter your **itslearning URL** (e.g. `https://institution.itslearning.com`) and select your **Obsidian Vault Path**, then click **Save** (this automatically creates the local `.env` file).
-   - Click **Sign In (SSO)** and complete login in the browser window. Your session is saved locally in `auth.json`.
-   - Click **Load Courses**, choose the courses and options you want, and start syncing.
+```bash
+git clone https://github.com/emilnlsn/itslearning-downloader.git
+cd itslearning-downloader
+dotnet run --project src/ItslearningDownloader.Desktop
+```
 
 ## CLI Usage
 
