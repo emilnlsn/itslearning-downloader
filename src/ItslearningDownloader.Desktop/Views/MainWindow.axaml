@@ -114,6 +114,7 @@
                      FontWeight="Medium" />
           <TextBox Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2"
                    Text="{Binding ItslearningUrl}"
+                   IsEnabled="{Binding !IsBusy}"
                    Watermark="https://institution.itslearning.com" />
 
           <TextBlock Grid.Row="1" Grid.Column="0"
@@ -122,6 +123,7 @@
                      FontWeight="Medium" />
           <TextBox Grid.Row="1" Grid.Column="1"
                    Text="{Binding ObsidianVaultPath}"
+                   IsEnabled="{Binding !IsBusy}"
                    Watermark="/path/to/Obsidian/Vault" />
 
           <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Spacing="8">
@@ -148,9 +150,11 @@
 
           <WrapPanel Grid.Row="1" Orientation="Horizontal" ItemSpacing="16">
             <CheckBox Content="Include unstarred courses"
-                      IsChecked="{Binding IncludeUnstarredCourses}" />
+                      IsChecked="{Binding IncludeUnstarredCourses}"
+                      IsEnabled="{Binding !IsBusy}" />
             <CheckBox Content="Download attachments"
-                      IsChecked="{Binding DownloadAttachments}" />
+                      IsChecked="{Binding DownloadAttachments}"
+                      IsEnabled="{Binding !IsBusy}" />
           </WrapPanel>
 
           <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
@@ -185,7 +189,7 @@
                          TextWrapping="Wrap" />
 
               <ScrollViewer IsVisible="{Binding HasCourses}">
-                <ItemsControl ItemsSource="{Binding Courses}">
+                <ItemsControl ItemsSource="{Binding Courses}" IsEnabled="{Binding !IsBusy}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:CourseItemViewModel">
                       <Border Padding="6,4" CornerRadius="6">
@@ -345,30 +349,38 @@
                   CornerRadius="8"
                   Padding="8">
             <Grid>
-              <ScrollViewer IsVisible="{Binding IsActivityLogTabSelected}">
-                <ItemsControl ItemsSource="{Binding FilteredActivityLog}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:ActivityLogEntry">
-                      <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8" Margin="0,2">
-                        <TextBlock Grid.Column="0"
-                                   Text="{Binding FormattedTimestamp}"
-                                   Classes="muted"
-                                   FontFamily="Consolas,Menlo,monospace" />
-                        <TextBlock Grid.Column="1"
-                                   Text="{Binding LevelTag}"
-                                   FontSize="11"
-                                   FontWeight="SemiBold"
-                                   FontFamily="Consolas,Menlo,monospace"
-                                   VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="2"
-                                   Text="{Binding Message}"
-                                   FontSize="12"
-                                   TextWrapping="Wrap" />
-                      </Grid>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
+              <ListBox x:Name="ActivityLogListBox"
+                       Classes="activity-log"
+                       IsVisible="{Binding IsActivityLogTabSelected}"
+                       ItemsSource="{Binding FilteredActivityLog}"
+                       Background="Transparent"
+                       BorderThickness="0"
+                       Padding="0">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ActivityLogEntry">
+                    <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8" Margin="0,2">
+                      <TextBlock Grid.Column="0"
+                                 Text="{Binding FormattedTimestamp}"
+                                 Classes="muted"
+                                 FontFamily="Consolas,Menlo,monospace" />
+                      <TextBlock Grid.Column="1"
+                                 Text="{Binding LevelTag}"
+                                 Classes.log-warning="{Binding IsWarning}"
+                                 Classes.log-error="{Binding IsError}"
+                                 FontSize="11"
+                                 FontWeight="SemiBold"
+                                 FontFamily="Consolas,Menlo,monospace"
+                                 VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="2"
+                                 Text="{Binding Message}"
+                                 Classes.log-warning="{Binding IsWarning}"
+                                 Classes.log-error="{Binding IsError}"
+                                 FontSize="12"
+                                 TextWrapping="Wrap" />
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
 
               <Grid IsVisible="{Binding IsFailuresTabSelected}">
                 <TextBlock Text="No failed downloads in the last sync."

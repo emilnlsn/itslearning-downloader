@@ -55,18 +55,25 @@ public sealed class ItslearningSyncService : ISyncService
             var writer = new ObsidianWriter(vaultPath);
             var authService = new AuthService(itslearningUrl, authFilePath);
             var fetcher = new ItslearningCourseFetcher(authService, progress: progress);
+            var createdFiles = new List<string>();
+            var skippedFiles = new List<string>();
 
             var courses = await fetcher.SyncCoursesAsync(
                 selectedCourseIds,
                 downloadAttachments ? writer.VaultPath : null,
                 progress,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                onCourseCompleted: course =>
+                {
+                    var courseSummary = writer.WriteCourses([course], includeAttachmentLinks: downloadAttachments);
+                    createdFiles.AddRange(courseSummary.CreatedFiles);
+                    skippedFiles.AddRange(courseSummary.SkippedFiles);
+                }).ConfigureAwait(false);
 
-            cancellationToken.ThrowIfCancellationRequested();
-            progress?.Report(new SyncProgress("Writing Markdown notes to Obsidian vault...", Stage: "Writing"));
-            var writeSummary = writer.WriteCourses(courses);
-
-            return new SyncResult(courses, writeSummary, fetcher.LastDownloadSummary);
+            return new SyncResult(
+                courses,
+                new WriteSummary(createdFiles, skippedFiles),
+                fetcher.LastDownloadSummary);
         }, cancellationToken);
     }
 }

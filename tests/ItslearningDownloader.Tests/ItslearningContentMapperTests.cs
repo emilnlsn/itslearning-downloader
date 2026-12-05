@@ -176,4 +176,63 @@ public sealed class ItslearningContentMapperTests
         Assert.Equal("Lecture (2)", course.Lectures[3].Title);
         Assert.Null(course.Lectures[3].Date);
     }
+
+    [Fact]
+    public void HtmlToMarkdown_PreservesSafeLinks_StripsScripts_SeparatesParagraphs_AndNumbersOrderedLists()
+    {
+        const string html =
+            "<script>alert('xss')</script><style>.x{color:red}</style>" +
+            "<p>First paragraph.</p>" +
+            "<p>See <a href=\"https://example.com/docs?a=1&amp;b=2\">the docs</a> and <a href=\"javascript:alert(1)\">unsafe</a>.</p>" +
+            "<ol><li>Step one</li><li>Step two</li></ol>";
+
+        var markdown = ItslearningContentMapper.HtmlToMarkdown(html);
+
+        const string expected =
+            "First paragraph.\n\n" +
+            "See [the docs](https://example.com/docs?a=1&b=2) and unsafe.\n\n" +
+            "1. Step one\n2. Step two";
+        Assert.Equal(expected, markdown);
+    }
+
+    [Fact]
+    public void BuildLectureContent_EscapesSpacesAndParenthesesInUrls()
+    {
+        var plan = new PlanDto(
+            1,
+            "Lecture",
+            null,
+            null,
+            null,
+            null,
+            null,
+            [new PlanElementDto(10, "Paper (2026)", "Link", "https://example.com/my file (1).pdf", null)]);
+
+        var content = ItslearningContentMapper.BuildLectureContent(plan, BaseUrl);
+
+        Assert.NotNull(content);
+        Assert.Contains("[Paper (2026)](https://example.com/my%20file%20%281%29.pdf)", content);
+    }
+
+    [Fact]
+    public void ParsePlanDate_ConvertsUtcTimestampsToTargetTimeZone()
+    {
+        var plusTwo = TimeZoneInfo.CreateCustomTimeZone("TestPlus2", TimeSpan.FromHours(2), "UTC+2", "UTC+2");
+
+        var date = ItslearningContentMapper.ParsePlanDate("2026-09-02T23:00:00Z", plusTwo);
+
+        Assert.Equal(new DateOnly(2026, 9, 3), date);
+    }
+
+    [Fact]
+    public void EnsureUniqueCourseTitle_DisambiguatesSanitizedCollisions()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var first = ItslearningContentMapper.EnsureUniqueCourseTitle("Algorithms: Fall", 101, seen);
+        var second = ItslearningContentMapper.EnsureUniqueCourseTitle("Algorithms / Fall", 202, seen);
+
+        Assert.Equal("Algorithms: Fall", first);
+        Assert.Equal("Algorithms / Fall (202)", second);
+    }
 }

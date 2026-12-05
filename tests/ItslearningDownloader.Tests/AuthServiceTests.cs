@@ -3,6 +3,7 @@ using ItslearningDownloader.Configuration;
 
 namespace ItslearningDownloader.Tests;
 
+[Collection("EnvironmentVariables")]
 public sealed class AuthServiceTests : IDisposable
 {
     private readonly string _tempDir;
@@ -35,6 +36,13 @@ public sealed class AuthServiceTests : IDisposable
     [InlineData("https://sdu.itslearning.com/main.aspx?TextURL=CourseCards", true)]
     [InlineData("https://SDU.ITSLEARNING.COM/DashboardMenu.aspx", true)]
     [InlineData("https://sdu.itslearning.com/v1/dashboard", true)]
+    [InlineData("http://sdu.itslearning.com/main.aspx", false)]
+    [InlineData("https://sdu.itslearning.com:8443/main.aspx", false)]
+    [InlineData("https://sdu.itslearning.com/Default.aspx", false)]
+    [InlineData("https://sdu.itslearning.com/SessionExpired.aspx", false)]
+    [InlineData("https://sdu.itslearning.com/AccessDenied.aspx", false)]
+    [InlineData("https://sdu.itslearning.com/CookieCheck.aspx", false)]
+    [InlineData("https://sdu.itslearning.com/auth/callback", false)]
     public void IsDashboardUrl_IdentifiesAuthenticatedDashboardUrls(string candidateUrl, bool expected)
     {
         var baseUrl = new Uri("https://sdu.itslearning.com");
@@ -103,5 +111,28 @@ public sealed class AuthServiceTests : IDisposable
         {
             Environment.SetEnvironmentVariable("ITSLEARNING_URL", originalValue);
         }
+    }
+
+    [Fact]
+    public void IsValidStorageStateFile_ValidatesExistenceAndJsonObjectStructure()
+    {
+        var missing = Path.Combine(_tempDir, "missing.json");
+        Assert.False(AuthService.IsValidStorageStateFile(missing));
+
+        var empty = Path.Combine(_tempDir, "empty.json");
+        File.WriteAllText(empty, string.Empty);
+        Assert.False(AuthService.IsValidStorageStateFile(empty));
+
+        var malformed = Path.Combine(_tempDir, "malformed.json");
+        File.WriteAllText(malformed, "{not-json");
+        Assert.False(AuthService.IsValidStorageStateFile(malformed));
+
+        var nonObject = Path.Combine(_tempDir, "array.json");
+        File.WriteAllText(nonObject, "[]");
+        Assert.False(AuthService.IsValidStorageStateFile(nonObject));
+
+        var valid = Path.Combine(_tempDir, "auth.json");
+        File.WriteAllText(valid, """{"cookies":[],"origins":[]}""");
+        Assert.True(AuthService.IsValidStorageStateFile(valid));
     }
 }

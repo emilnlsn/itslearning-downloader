@@ -37,7 +37,7 @@ public sealed class AvaloniaPlatformService : IPlatformService
                 var expanded = AppConfig.ExpandPath(suggestedStartPath);
                 if (Directory.Exists(expanded))
                 {
-                    suggestedFolder = await storageProvider.TryGetFolderFromPathAsync(new Uri(expanded));
+                    suggestedFolder = await storageProvider.TryGetFolderFromPathAsync(ToFileUri(expanded));
                 }
             }
             catch
@@ -84,37 +84,75 @@ public sealed class AvaloniaPlatformService : IPlatformService
     /// <inheritdoc />
     public async Task CopyTextAsync(string text)
     {
-        var clipboard = _topLevelProvider()?.Clipboard;
-        if (clipboard is not null)
+        var clipboard = _topLevelProvider()?.Clipboard
+            ?? throw new InvalidOperationException("System clipboard is not available.");
+        await clipboard.SetTextAsync(text);
+    }
+
+    /// <summary>
+    /// Converts a local filesystem path into a properly escaped <c>file://</c> URI,
+    /// preserving special characters such as <c>#</c>, <c>?</c>, and <c>%</c>.
+    /// </summary>
+    public static Uri ToFileUri(string localPath)
+    {
+        var fullPath = Path.GetFullPath(localPath);
+        var normalized = fullPath.Replace('\\', '/');
+
+        if (normalized.StartsWith("//", StringComparison.Ordinal))
         {
-            await clipboard.SetTextAsync(text);
+            var uncParts = normalized.TrimStart('/').Split('/');
+            var host = uncParts.Length > 0 ? uncParts[0] : string.Empty;
+            var encodedTail = string.Join("/", uncParts.Skip(1).Select(Uri.EscapeDataString));
+            return new Uri($"file://{host}/{encodedTail}");
         }
+
+        if (normalized.Length >= 2 && normalized[1] == ':' && char.IsAsciiLetter(normalized[0]))
+        {
+            var drive = normalized[..2];
+            var rest = normalized[2..].TrimStart('/');
+            var encodedRest = string.IsNullOrEmpty(rest)
+                ? string.Empty
+                : string.Join("/", rest.Split('/').Select(Uri.EscapeDataString));
+            return new Uri($"file:///{drive}/{encodedRest}");
+        }
+
+        var segments = normalized.TrimStart('/').Split('/');
+        var encodedPath = string.Join("/", segments.Select(Uri.EscapeDataString));
+        return new Uri($"file:///{encodedPath}");
     }
 
     private static void LaunchTarget(string target)
     {
         if (OperatingSystem.IsWindows())
         {
-            Process.Start(new ProcessStartInfo(target)
+            using var process = Process.Start(new ProcessStartInfo(target)
             {
                 UseShellExecute = true
             });
         }
         else if (OperatingSystem.IsMacOS())
         {
-            Process.Start(new ProcessStartInfo("open")
+            using var process = Process.Start(new ProcessStartInfo("open")
             {
                 ArgumentList = { target },
                 UseShellExecute = false
             });
+            if (process is null)
+            {
+                throw new InvalidOperationException($"Failed to open '{target}'.");
+            }
         }
         else
         {
-            Process.Start(new ProcessStartInfo("xdg-open")
+            using var process = Process.Start(new ProcessStartInfo("xdg-open")
             {
                 ArgumentList = { target },
                 UseShellExecute = false
             });
+            if (process is null)
+            {
+                throw new InvalidOperationException($"Failed to open '{target}'.");
+            }
         }
     }
 }

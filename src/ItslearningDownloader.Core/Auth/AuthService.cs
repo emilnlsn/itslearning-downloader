@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Json;
 using ItslearningDownloader.Configuration;
 using ItslearningDownloader.Models;
 using Microsoft.Playwright;
@@ -10,6 +12,7 @@ namespace ItslearningDownloader.Auth;
 public sealed class AuthService
 {
     private static readonly TimeSpan DefaultLoginTimeout = TimeSpan.FromMinutes(5);
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private static readonly string[] AuthPathMarkers =
     [
@@ -26,7 +29,18 @@ public sealed class AuthService
         "adfs",
         "federation",
         "autologin",
-        "/error"
+        "/error",
+        "/default.aspx",
+        "sessionexpired",
+        "accessdenied",
+        "cookiecheck",
+        "shibboleth",
+        "externalcallback",
+        "logincallback",
+        "authcallback",
+        "/auth/",
+        "/account/",
+        "maintenance"
     ];
 
     /// <summary>
@@ -117,7 +131,9 @@ public sealed class AuthService
             return false;
         }
 
-        if (!string.Equals(currentUrl.Host, baseUrl.Host, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(currentUrl.Scheme, baseUrl.Scheme, StringComparison.OrdinalIgnoreCase) ||
+            currentUrl.Port != baseUrl.Port ||
+            !string.Equals(currentUrl.Host, baseUrl.Host, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -146,9 +162,121 @@ public sealed class AuthService
     }
 
     /// <summary>
+    /// Checks whether the saved Playwright storage state file exists and contains valid JSON object data.
+    /// </summary>
+    public static bool IsValidStorageStateFile(string authFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(authFilePath) || !File.Exists(authFilePath))
+        {
+            return false;
+        }
+
+        try
+        {
+            var info = new FileInfo(authFilePath);
+            if (info.Length == 0)
+            {
+                return false;
+            }
+
+            using var stream = File.OpenRead(authFilePath);
+            using var doc = JsonDocument.Parse(stream);
+            return doc.RootElement.ValueKind == JsonValueKind.Object;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    internal static async Task SaveStorageStateAtomicallyAsync(
+        IBrowserContext context,
+        string authFilePath,
+        CancellationToken cancellationToken = default)
+    {
+        var directory = Path.GetDirectoryName(authFilePath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        var stateJson = await WaitObservedAsync(context.StorageStateAsync(), cancellationToken).ConfigureAwait(false);
+        var tempPath = $"{authFilePath}.{Guid.NewGuid():N}.tmp";
+
+        try
+        {
+            await File.WriteAllTextAsync(tempPath, stateJson, Utf8NoBom, cancellationToken).ConfigureAwait(false);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            File.Move(tempPath, authFilePath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup of temp file.
+            }
+
+            throw;
+        }
+    }
+
+    internal static async Task WaitObservedAsync(Task task, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            _ = task.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            throw;
+        }
+    }
+
+    internal static async Task<T> WaitObservedAsync<T>(Task<T> task, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            _ = task.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Launches a headed Chromium browser for interactive SSO login and saves the resulting session state.
     /// </summary>
-    public async Task<string> LoginAsync(
+    public Task<string> LoginAsync(
+        IProgress<SyncProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        return LoginAsync(existingPlaywright: null, progress, cancellationToken);
+    }
+
+    internal async Task<string> LoginAsync(
+        IPlaywright? existingPlaywright,
         IProgress<SyncProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -156,55 +284,69 @@ public sealed class AuthService
             $"Launching Chromium for {ItslearningUrl}. Please complete SSO login in the browser window...",
             Stage: "Auth"));
 
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
+        IPlaywright? ownedPlaywright = null;
+        var playwright = existingPlaywright;
+        if (playwright is null)
         {
-            Headless = false
-        });
-
-        await using var context = await browser.NewContextAsync();
-        var page = await context.NewPageAsync();
-
-        await page.GotoAsync(ItslearningUrl.ToString(), new PageGotoOptions
-        {
-            WaitUntil = WaitUntilState.DOMContentLoaded
-        }).WaitAsync(cancellationToken);
-
-        if (!IsDashboardUrl(ItslearningUrl, page.Url))
-        {
-            await page.WaitForURLAsync(
-                url => IsDashboardUrl(ItslearningUrl, url),
-                new PageWaitForURLOptions
-                {
-                    Timeout = (float)LoginTimeout.TotalMilliseconds,
-                    WaitUntil = WaitUntilState.Load
-                }).WaitAsync(cancellationToken);
+            ownedPlaywright = await Playwright.CreateAsync().ConfigureAwait(false);
+            playwright = ownedPlaywright;
         }
 
         try
         {
-            await page.WaitForLoadStateAsync(LoadState.NetworkIdle, new PageWaitForLoadStateOptions
+            await using var browser = await WaitObservedAsync(
+                playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = false }),
+                cancellationToken).ConfigureAwait(false);
+
+            using var cancelRegistration = cancellationToken.Register(() => _ = browser.CloseAsync());
+
+            await using var context = await WaitObservedAsync(browser.NewContextAsync(), cancellationToken)
+                .ConfigureAwait(false);
+            var page = await WaitObservedAsync(context.NewPageAsync(), cancellationToken)
+                .ConfigureAwait(false);
+
+            await WaitObservedAsync(
+                page.GotoAsync(ItslearningUrl.ToString(), new PageGotoOptions
+                {
+                    WaitUntil = WaitUntilState.DOMContentLoaded
+                }),
+                cancellationToken).ConfigureAwait(false);
+
+            if (!IsDashboardUrl(ItslearningUrl, page.Url))
             {
-                Timeout = 5_000
-            }).WaitAsync(cancellationToken);
-        }
-        catch (TimeoutException)
-        {
-            // Background requests may keep the network busy; Load state is sufficient.
-        }
+                await WaitObservedAsync(
+                    page.WaitForURLAsync(
+                        url => IsDashboardUrl(ItslearningUrl, url),
+                        new PageWaitForURLOptions
+                        {
+                            Timeout = (float)LoginTimeout.TotalMilliseconds,
+                            WaitUntil = WaitUntilState.Load
+                        }),
+                    cancellationToken).ConfigureAwait(false);
+            }
 
-        var directory = Path.GetDirectoryName(AuthFilePath);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
+            try
+            {
+                await WaitObservedAsync(
+                    page.WaitForLoadStateAsync(LoadState.NetworkIdle, new PageWaitForLoadStateOptions
+                    {
+                        Timeout = 5_000
+                    }),
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // Background requests may keep the network busy; Load state is sufficient.
+            }
+
+            await SaveStorageStateAtomicallyAsync(context, AuthFilePath, cancellationToken).ConfigureAwait(false);
+
+            progress?.Report(new SyncProgress($"Saved authentication session to {AuthFilePath}", Stage: "Auth"));
+            return AuthFilePath;
         }
-
-        await context.StorageStateAsync(new BrowserContextStorageStateOptions
+        finally
         {
-            Path = AuthFilePath
-        });
-
-        progress?.Report(new SyncProgress($"Saved authentication session to {AuthFilePath}", Stage: "Auth"));
-        return AuthFilePath;
+            ownedPlaywright?.Dispose();
+        }
     }
 }

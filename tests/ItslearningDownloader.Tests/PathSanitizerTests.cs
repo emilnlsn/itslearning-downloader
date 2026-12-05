@@ -49,4 +49,41 @@ public sealed class PathSanitizerTests
 
         Assert.Equal(expected, actual);
     }
+
+    [Theory]
+    [InlineData("CON", "CON_")]
+    [InlineData("prn", "prn_")]
+    [InlineData("AUX", "AUX_")]
+    [InlineData("NUL", "NUL_")]
+    [InlineData("COM1", "COM1_")]
+    [InlineData("lpt9", "lpt9_")]
+    public void SanitizeSegment_AvoidsWindowsReservedDeviceNames(string input, string expected)
+    {
+        var actual = PathSanitizer.SanitizeSegment(input);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData("Slides [Week 1] #important ^top.pdf", "Slides Week 1 important top.pdf")]
+    [InlineData("nul.pdf", "nul_.pdf")]
+    public void SanitizeFileName_StripsObsidianLinkCharsAndReservedStems(string input, string expected)
+    {
+        var actual = PathSanitizer.SanitizeFileName(input);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void SanitizeFileName_TruncatesOverlongSegmentsWhilePreservingExtension()
+    {
+        var longName = new string('a', 250) + ".pptx";
+
+        var sanitizedSegment = PathSanitizer.SanitizeSegment(new string('b', 250));
+        var sanitizedFileName = PathSanitizer.SanitizeFileName(longName);
+
+        Assert.True(sanitizedSegment.Length <= PathSanitizer.MaxSegmentLength);
+        Assert.True(sanitizedFileName.Length <= PathSanitizer.MaxSegmentLength);
+        Assert.EndsWith(".pptx", sanitizedFileName, StringComparison.Ordinal);
+    }
 }

@@ -107,15 +107,32 @@ public static partial class ItslearningContentMapper
         return trimmedPlan;
     }
 
-    public static DateOnly? ParsePlanDate(string? isoTimestamp)
+    public static DateOnly? ParsePlanDate(string? isoTimestamp) =>
+        ParsePlanDate(isoTimestamp, targetTimeZone: null);
+
+    public static DateOnly? ParsePlanDate(string? isoTimestamp, TimeZoneInfo? targetTimeZone)
     {
         if (string.IsNullOrWhiteSpace(isoTimestamp))
         {
             return null;
         }
 
-        if (DateTimeOffset.TryParse(isoTimestamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
+        var trimmed = isoTimestamp.Trim();
+        if (DateOnly.TryParseExact(trimmed, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var pureDate))
         {
+            return pureDate;
+        }
+
+        if (DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
+        {
+            if (trimmed.EndsWith("Z", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.EndsWith("+00:00", StringComparison.Ordinal) ||
+                trimmed.EndsWith("-00:00", StringComparison.Ordinal))
+            {
+                var converted = TimeZoneInfo.ConvertTime(dto, targetTimeZone ?? TimeZoneInfo.Local);
+                return DateOnly.FromDateTime(converted.Date);
+            }
+
             return DateOnly.FromDateTime(dto.Date);
         }
 
@@ -129,12 +146,20 @@ public static partial class ItslearningContentMapper
             return string.Empty;
         }
 
-        var text = LineBreakRegex().Replace(raw, "\n");
+        var text = ScriptStyleBlockRegex().Replace(raw, string.Empty);
+        text = LineBreakRegex().Replace(text, "\n");
+        text = OrderedListBlockRegex().Replace(text, m =>
+        {
+            var index = 0;
+            return ListItemOpenRegex().Replace(m.Value, _ => $"\n{++index}. ");
+        });
         text = ListContainerOpenRegex().Replace(text, "\n");
         text = ListItemOpenRegex().Replace(text, "\n- ");
-        text = BlockCloseRegex().Replace(text, "\n");
+        text = ParagraphCloseRegex().Replace(text, "\n\n");
+        text = ListOrRowCloseRegex().Replace(text, "\n");
         text = StrongTagRegex().Replace(text, m => WrapInline(m.Groups[1].Value, "**"));
         text = EmphasisTagRegex().Replace(text, m => WrapInline(m.Groups[1].Value, "*"));
+        text = AnchorTagRegex().Replace(text, FormatAnchorAsMarkdown);
         text = AnyTagRegex().Replace(text, string.Empty);
 
         text = WebUtility.HtmlDecode(text).Replace('\u00A0', ' ');
@@ -221,18 +246,18 @@ public static partial class ItslearningContentMapper
                     continue;
                 }
 
-                var title = element.Title?.Trim();
+                var title = NormalizeInlineText(element.Title);
                 if (string.IsNullOrWhiteSpace(title))
                 {
                     continue;
                 }
 
-                var typeName = element.TypeName?.Trim();
+                var typeName = NormalizeInlineText(element.TypeName);
                 var linkUrl = ResolveElementUrl(baseUrl, element.PlanPageUrl)
                     ?? ResolveElementUrl(baseUrl, element.Url);
 
                 var label = linkUrl is not null
-                    ? $"[{EscapeMarkdownLinkText(title)}]({linkUrl})"
+                    ? $"[{EscapeMarkdownLinkText(title)}]({EscapeMarkdownLinkUrl(linkUrl)})"
                     : title;
 
                 activityLines.Add(!string.IsNullOrWhiteSpace(typeName)
@@ -266,13 +291,53 @@ public static partial class ItslearningContentMapper
                 : $"Course {courseCard.CourseId}";
     }
 
+    public static string EnsureUniqueCourseTitle(
+        string baseTitle,
+        int courseId,
+        HashSet<string> seenSanitizedCourseTitles)
+    {
+        ArgumentNullException.ThrowIfNull(seenSanitizedCourseTitles);
+
+        if (seenSanitizedCourseTitles.Add(PathSanitizer.SanitizeSegment(baseTitle)))
+        {
+            return baseTitle;
+        }
+
+        var idQualified = $"{baseTitle} ({courseId})";
+        if (seenSanitizedCourseTitles.Add(PathSanitizer.SanitizeSegment(idQualified)))
+        {
+            return idQualified;
+        }
+
+        var counter = 2;
+        while (true)
+        {
+            var candidate = $"{idQualified} ({counter})";
+            if (seenSanitizedCourseTitles.Add(PathSanitizer.SanitizeSegment(candidate)))
+            {
+                return candidate;
+            }
+
+            counter++;
+        }
+    }
+
     public static Course MapCourse(CourseCardDto courseCard, IEnumerable<PlanDto> plans, Uri baseUrl)
+        => MapCourse(courseCard, plans, baseUrl, resolvedCourseTitle: null);
+
+    public static Course MapCourse(
+        CourseCardDto courseCard,
+        IEnumerable<PlanDto> plans,
+        Uri baseUrl,
+        string? resolvedCourseTitle)
     {
         ArgumentNullException.ThrowIfNull(courseCard);
         ArgumentNullException.ThrowIfNull(plans);
         ArgumentNullException.ThrowIfNull(baseUrl);
 
-        var courseTitle = ResolveCourseTitle(courseCard);
+        var courseTitle = string.IsNullOrWhiteSpace(resolvedCourseTitle)
+            ? ResolveCourseTitle(courseCard)
+            : resolvedCourseTitle.Trim();
 
         var lectures = new List<Lecture>();
         var seenSanitizedTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -368,6 +433,70 @@ public static partial class ItslearningContentMapper
             .Replace("]", "\\]", StringComparison.Ordinal);
     }
 
+    private static string EscapeMarkdownLinkUrl(string url)
+    {
+        return url
+            .Replace("\r", string.Empty, StringComparison.Ordinal)
+            .Replace("\n", string.Empty, StringComparison.Ordinal)
+            .Replace(" ", "%20", StringComparison.Ordinal)
+            .Replace("(", "%28", StringComparison.Ordinal)
+            .Replace(")", "%29", StringComparison.Ordinal);
+    }
+
+    private static string NormalizeInlineText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        return value
+            .Replace("\r\n", " ", StringComparison.Ordinal)
+            .Replace('\r', ' ')
+            .Replace('\n', ' ')
+            .Trim();
+    }
+
+    private static string FormatAnchorAsMarkdown(Match match)
+    {
+        var rawHref = match.Groups[1].Success
+            ? match.Groups[1].Value
+            : match.Groups[2].Success
+                ? match.Groups[2].Value
+                : match.Groups[3].Value;
+
+        var innerText = AnyTagRegex().Replace(match.Groups[4].Value, string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(innerText))
+        {
+            return string.Empty;
+        }
+
+        var decodedHref = WebUtility.HtmlDecode(rawHref).Trim();
+        if (!IsSafeMarkdownHref(decodedHref))
+        {
+            return innerText;
+        }
+
+        return $"[{EscapeMarkdownLinkText(innerText)}]({EscapeMarkdownLinkUrl(decodedHref)})";
+    }
+
+    private static bool IsSafeMarkdownHref(string href)
+    {
+        if (string.IsNullOrWhiteSpace(href))
+        {
+            return false;
+        }
+
+        if (href.StartsWith('/') && !href.StartsWith("//", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return Uri.TryCreate(href, UriKind.Absolute, out var uri) &&
+               (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static string WrapInline(string inner, string marker)
     {
         if (string.IsNullOrWhiteSpace(inner))
@@ -381,8 +510,14 @@ public static partial class ItslearningContentMapper
         return $"{leading}{marker}{core}{marker}{trailing}";
     }
 
+    [GeneratedRegex(@"<(script|style)\b[^>]*>.*?</\1>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex ScriptStyleBlockRegex();
+
     [GeneratedRegex(@"<br\s*/?>", RegexOptions.IgnoreCase)]
     private static partial Regex LineBreakRegex();
+
+    [GeneratedRegex(@"<ol\b[^>]*>.*?</ol>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex OrderedListBlockRegex();
 
     [GeneratedRegex(@"<(?:ul|ol)\b[^>]*>", RegexOptions.IgnoreCase)]
     private static partial Regex ListContainerOpenRegex();
@@ -390,14 +525,20 @@ public static partial class ItslearningContentMapper
     [GeneratedRegex(@"<li\b[^>]*>", RegexOptions.IgnoreCase)]
     private static partial Regex ListItemOpenRegex();
 
-    [GeneratedRegex(@"</(?:p|div|ul|ol|h[1-6]|tr|blockquote)\s*>", RegexOptions.IgnoreCase)]
-    private static partial Regex BlockCloseRegex();
+    [GeneratedRegex(@"</(?:p|div|h[1-6]|blockquote)\s*>", RegexOptions.IgnoreCase)]
+    private static partial Regex ParagraphCloseRegex();
+
+    [GeneratedRegex(@"</(?:ul|ol|tr)\s*>", RegexOptions.IgnoreCase)]
+    private static partial Regex ListOrRowCloseRegex();
 
     [GeneratedRegex(@"<(?:strong|b)\b[^>]*>(.*?)</(?:strong|b)>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex StrongTagRegex();
 
     [GeneratedRegex(@"<(?:em|i)\b[^>]*>(.*?)</(?:em|i)>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex EmphasisTagRegex();
+
+    [GeneratedRegex(@"<a\b[^>]*\bhref\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s>]+))[^>]*>(.*?)</a>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex AnchorTagRegex();
 
     [GeneratedRegex(@"<[^>]+>")]
     private static partial Regex AnyTagRegex();

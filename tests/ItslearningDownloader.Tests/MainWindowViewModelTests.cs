@@ -395,6 +395,122 @@ public sealed class MainWindowViewModelTests
         Assert.Empty(vm.ActivityLog);
     }
 
+    [Fact]
+    public async Task StaleQueuedProgressUpdates_DoNotOverwriteFinalCompletionStatus()
+    {
+        var config = new FakeConfigService(new AppConfig("/tmp/vault", "https://sdu.itslearning.com"));
+        var queuedDispatcher = new QueuedUiDispatcher();
+        var sync = new FakeSyncService
+        {
+            CoursesToReturn = [new CourseSummary(1, "Algorithms", true)],
+            SyncHandler = (_, _, _, _, _, progress, _) =>
+            {
+                progress?.Report(new SyncProgress("In-flight attachment...", 1, 2, SyncProgressLevel.Info, "Attachments"));
+                return Task.FromResult(new SyncResult(
+                    [new Course("Algorithms", [new Lecture("L1")])],
+                    new WriteSummary(["/tmp/vault/Algorithms/L1/L1.md"], []),
+                    new AttachmentDownloadSummary(["/tmp/vault/Algorithms/L1/a.pdf"], [], [])));
+            }
+        };
+        sync.LinkConfig(config);
+
+        var vm = new MainWindowViewModel(
+            config,
+            new FakePlatformService(),
+            new FakeBrowserSetupService(),
+            sync,
+            queuedDispatcher);
+
+        await vm.LoadCoursesCommand.ExecuteAsync(null);
+        queuedDispatcher.Flush();
+
+        await vm.SyncSelectedCommand.ExecuteAsync(null);
+        var finalStatus = vm.StatusMessage;
+        var finalProgress = vm.ProgressValue;
+
+        // Flush any queued progress actions after SyncSelectedCommand finished.
+        queuedDispatcher.Flush();
+
+        Assert.Equal(finalStatus, vm.StatusMessage);
+        Assert.Equal(finalProgress, vm.ProgressValue);
+    }
+
+    [Fact]
+    public void CorruptSessionStatus_MarksSessionUnavailableWithCorruptedMessage()
+    {
+        var config = new FakeConfigService(new AppConfig("/tmp/vault", "https://sdu.itslearning.com"), sessionExists: false, isCorrupt: true);
+        var vm = CreateViewModel(configService: config);
+
+        Assert.False(vm.HasSavedSession);
+        Assert.Contains("corrupted", vm.SessionStatusText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ActivityLog_IsBoundedToMaxEntries()
+    {
+        var config = new FakeConfigService(new AppConfig("/tmp/vault", "https://sdu.itslearning.com"));
+        var sync = new FakeSyncService
+        {
+            CoursesToReturn = [new CourseSummary(1, "Algorithms", true)],
+            SyncHandler = (_, _, _, _, _, progress, _) =>
+            {
+                for (var i = 0; i < MainWindowViewModel.MaxActivityLogEntries + 150; i++)
+                {
+                    progress?.Report(new SyncProgress($"Message {i}", i + 1, MainWindowViewModel.MaxActivityLogEntries + 150));
+                }
+
+                return Task.FromResult(new SyncResult([], new WriteSummary([], []), null));
+            }
+        };
+
+        var vm = CreateViewModel(configService: config, syncService: sync);
+        await vm.LoadCoursesCommand.ExecuteAsync(null);
+        await vm.SyncSelectedCommand.ExecuteAsync(null);
+
+        Assert.Equal(MainWindowViewModel.MaxActivityLogEntries, vm.ActivityLog.Count);
+        Assert.Equal(MainWindowViewModel.MaxActivityLogEntries, vm.FilteredActivityLog.Count);
+    }
+
+    [Fact]
+    public async Task CancelCurrentOperation_CancelsInFlightSync()
+    {
+        var config = new FakeConfigService(new AppConfig("/tmp/vault", "https://sdu.itslearning.com"));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sync = new FakeSyncService
+        {
+            CoursesToReturn = [new CourseSummary(1, "Algorithms", true)],
+            SyncHandler = async (_, _, _, _, _, _, ct) =>
+            {
+                started.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                throw new InvalidOperationException("Unreachable");
+            }
+        };
+
+        var vm = CreateViewModel(configService: config, syncService: sync);
+        await vm.LoadCoursesCommand.ExecuteAsync(null);
+
+        var task = vm.SyncSelectedCommand.ExecuteAsync(null);
+        await started.Task;
+
+        vm.CancelCurrentOperation();
+        await task;
+
+        Assert.False(vm.IsBusy);
+        Assert.Equal("Operation cancelled.", vm.StatusMessage);
+    }
+
+    [Fact]
+    public void AvaloniaPlatformService_ToFileUri_EscapesSpecialCharacters()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "Vault #1?2026%Test");
+
+        var uri = AvaloniaPlatformService.ToFileUri(path);
+
+        Assert.Equal(Uri.UriSchemeFile, uri.Scheme);
+        Assert.Equal(Path.GetFullPath(path), uri.LocalPath);
+    }
+
     private static MainWindowViewModel CreateViewModel(
         FakeConfigService? configService = null,
         FakePlatformService? platformService = null,
@@ -418,15 +534,32 @@ public sealed class MainWindowViewModelTests
         public void Post(Action action) => action();
     }
 
+    private sealed class QueuedUiDispatcher : IUiDispatcher
+    {
+        private readonly Queue<Action> _queue = new();
+
+        public void Post(Action action) => _queue.Enqueue(action);
+
+        public void Flush()
+        {
+            while (_queue.Count > 0)
+            {
+                _queue.Dequeue()();
+            }
+        }
+    }
+
     private sealed class FakeConfigService : IConfigService
     {
         private AppConfig _config;
         private bool _sessionExists;
+        private bool _isCorrupt;
 
-        public FakeConfigService(AppConfig initialConfig, bool sessionExists = false)
+        public FakeConfigService(AppConfig initialConfig, bool sessionExists = false, bool isCorrupt = false)
         {
             _config = initialConfig;
             _sessionExists = sessionExists;
+            _isCorrupt = isCorrupt;
         }
 
         public int SaveCallCount { get; private set; }
@@ -444,10 +577,14 @@ public sealed class MainWindowViewModelTests
             return "/tmp/test/.env";
         }
 
-        public void SetSessionExists(bool exists) => _sessionExists = exists;
+        public void SetSessionExists(bool exists)
+        {
+            _sessionExists = exists;
+            _isCorrupt = false;
+        }
 
         public SessionStatus GetSessionStatus()
-            => new(_sessionExists, "/tmp/test/auth.json", _sessionExists ? DateTimeOffset.UtcNow : null);
+            => new(_sessionExists, "/tmp/test/auth.json", _sessionExists ? DateTimeOffset.UtcNow : null, _isCorrupt);
     }
 
     private sealed class FakePlatformService : IPlatformService

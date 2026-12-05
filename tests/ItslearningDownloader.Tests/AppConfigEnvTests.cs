@@ -2,6 +2,10 @@ using ItslearningDownloader.Configuration;
 
 namespace ItslearningDownloader.Tests;
 
+[CollectionDefinition("EnvironmentVariables", DisableParallelization = true)]
+public sealed class EnvironmentVariablesCollection;
+
+[Collection("EnvironmentVariables")]
 public sealed class AppConfigEnvTests : IDisposable
 {
     private readonly string _tempDir;
@@ -101,5 +105,57 @@ public sealed class AppConfigEnvTests : IDisposable
         var resolved = AppConfig.ResolveEnvFilePath(startDirectory: nested);
 
         Assert.Equal(rootEnv, resolved);
+    }
+
+    [Fact]
+    public void LoadOrDefault_PrefersEnvironmentVariablesOverEnvFile()
+    {
+        var envPath = Path.Combine(_tempDir, ".env");
+        File.WriteAllText(envPath, "ITSLEARNING_URL=https://file.itslearning.com\nOBSIDIAN_VAULT_PATH=/file/vault\n");
+
+        Environment.SetEnvironmentVariable("ITSLEARNING_URL", "https://env.itslearning.com");
+        Environment.SetEnvironmentVariable("OBSIDIAN_VAULT_PATH", "/env/vault");
+
+        var loaded = AppConfig.LoadOrDefault(envFilePath: envPath);
+
+        Assert.Equal("https://env.itslearning.com", loaded.ItslearningUrl);
+        Assert.Equal("/env/vault", loaded.ObsidianVaultPath);
+    }
+
+    [Fact]
+    public void LoadItslearningUrl_DoesNotTraverseParentDirectories_WhenExplicitEnvPathDoesNotExist()
+    {
+        var parentEnv = Path.Combine(_tempDir, ".env");
+        File.WriteAllText(parentEnv, "ITSLEARNING_URL=https://parent.itslearning.com\n");
+
+        var missingExplicitEnv = Path.Combine(_tempDir, "sub", "missing.env");
+        Environment.SetEnvironmentVariable("ITSLEARNING_URL", null);
+
+        Assert.Throws<InvalidOperationException>(() => AppConfig.LoadItslearningUrl(missingExplicitEnv));
+    }
+
+    [Fact]
+    public void SaveToEnvFile_StripsNewlinesToPreventInjection()
+    {
+        var envPath = Path.Combine(_tempDir, ".env");
+
+        AppConfig.SaveToEnvFile(
+            "https://sdu.itslearning.com\nEVIL_KEY=injected",
+            "/tmp/vault\r\nOTHER=bad",
+            envFilePath: envPath);
+
+        var lines = File.ReadAllLines(envPath);
+        Assert.Equal(2, lines.Length);
+        Assert.DoesNotContain(lines, line => line.StartsWith("EVIL_KEY=", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, line => line.StartsWith("OTHER=", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ResolveDefaultAuthFilePath_HandlesRootEnvFilePathWithoutThrowing()
+    {
+        var rootPath = Path.GetPathRoot(Path.GetTempPath())!;
+        var resolved = AppConfig.ResolveDefaultAuthFilePath(envFilePath: rootPath);
+
+        Assert.Equal(Path.Combine(rootPath, "auth.json"), resolved);
     }
 }

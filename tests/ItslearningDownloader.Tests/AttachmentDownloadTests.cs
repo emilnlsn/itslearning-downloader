@@ -133,6 +133,9 @@ public sealed class AttachmentDownloadTests : IDisposable
     [InlineData("", "attachment; filename*=UTF-8''Dataset_Diabetes.xlsx", "Dataset_Diabetes.xlsx", true)]
     [InlineData("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", null, "Dataset_Diabetes.xlsx", true)]
     [InlineData("text/html; charset=utf-8", null, "Dataset_Diabetes.xlsx", false)]
+    [InlineData("application/xhtml+xml; charset=utf-8", null, "slides.pdf", false)]
+    [InlineData("application/json; charset=utf-8", null, "slides.pdf", false)]
+    [InlineData("application/json; charset=utf-8", null, "data.json", true)]
     public void IsFilePayload_DistinguishesBinaryOrAttachmentPayloadsFromHtmlPages(
         string? contentType,
         string? contentDisposition,
@@ -315,6 +318,102 @@ public sealed class AttachmentDownloadTests : IDisposable
         Assert.Contains(reported, p => p.Message.Contains("existing.pdf") && p.Current == 1 && p.Total == 3);
         Assert.Contains(reported, p => p.Message.Contains("Downloaded 'ok.pdf'") && p.Current == 2 && p.Total == 3);
         Assert.Contains(reported, p => p.Level == SyncProgressLevel.Warning && p.Message.Contains("fail.pdf") && p.Current == 3 && p.Total == 3);
+    }
+
+    [Theory]
+    [InlineData("attachment; filename=\"slides.pdf\"", "slides.pdf")]
+    [InlineData("attachment; filename*=UTF-8''Dataset%20Diabetes.xlsx", "Dataset Diabetes.xlsx")]
+    [InlineData("attachment; filename=notes.txt; filename*=UTF-8''Preferred%20Name.pdf", "Preferred Name.pdf")]
+    [InlineData("inline", null)]
+    [InlineData(null, null)]
+    public void TryExtractFileNameFromContentDisposition_ParsesFilenameHeaders(
+        string? header,
+        string? expected)
+    {
+        var actual = AttachmentDownloadOrchestrator.TryExtractFileNameFromContentDisposition(header);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData("Lecture 1 Slides", "slides.pdf", "Lecture 1 Slides.pdf")]
+    [InlineData("Lecture 1 Slides.pptx", "slides.pdf", "Lecture 1 Slides.pptx")]
+    [InlineData("Lecture 1 Slides", null, "Lecture 1 Slides")]
+    public void MergeMissingExtension_RestoresExtensionOnlyWhenPlannedNameLacksOne(
+        string planned,
+        string? server,
+        string expected)
+    {
+        var actual = AttachmentDownloadOrchestrator.MergeMissingExtension(planned, server);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData("https://sdu.itslearning.com/LearningToolElement/ViewLearningToolElement.aspx?LearningToolElementId=1", true)]
+    [InlineData("https://sdu.itslearning.com/plans/courses/50352/plan/409125/element/2444874", true)]
+    [InlineData("https://resource.itslearning.com/File/DownloadRedirect.ashx?id=1", false)]
+    public void IsViewerWrapperUrl_DetectsViewerPages(string url, bool expected)
+    {
+        Assert.Equal(expected, ItslearningCourseFetcher.IsViewerWrapperUrl(url));
+    }
+
+    [Fact]
+    public void WopiHelpers_RejectPlainHttpForNonLoopbackHosts()
+    {
+        var nonLoopbackAction = "https://excel.officeapps.live.com/view?WOPISrc=http%3A%2F%2Feu1wopi.itslearning.com%2Fwopi%2Ffiles%2F1";
+        Assert.Null(ItslearningCourseFetcher.TryBuildWopiContentsUrl(nonLoopbackAction, "tok"));
+        Assert.Null(ItslearningCourseFetcher.TryExtractWopiDownloadUrl("""{"DownloadUrl":"http://eu1wopi.itslearning.com/file"}"""));
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_RestoresExtensionFromSuggestedName_AndHandlesConcurrentMoveRaceAsSkipped()
+    {
+        var writer = new ObsidianWriter(_tempVault);
+        var courses = new[]
+        {
+            new Course(
+                "OSDS",
+                [
+                    new Lecture(
+                        "Lecture 1",
+                        null,
+                        null,
+                        [
+                            new Attachment("Renamed Slides", "https://example.com/1"),
+                            new Attachment("raced.pdf", "https://example.com/2")
+                        ])
+                ])
+        };
+
+        string? resolvedName = null;
+        var summary = await AttachmentDownloadOrchestrator.DownloadAllAsync(
+            courses,
+            writer,
+            async (attachment, tempPath, ct) =>
+            {
+                await File.WriteAllBytesAsync(tempPath, Encoding.UTF8.GetBytes("payload"), ct);
+                if (attachment.FileName == "Renamed Slides")
+                {
+                    return "original_slides.pdf";
+                }
+
+                // Simulate another process creating the target file before File.Move runs.
+                var racedTarget = writer.ResolveAttachmentPath("OSDS", "Lecture 1", "raced.pdf");
+                await File.WriteAllBytesAsync(racedTarget, Encoding.UTF8.GetBytes("winner"), ct);
+                return null;
+            },
+            progress: null,
+            cancellationToken: CancellationToken.None,
+            onFileNameResolved: (_, _, _, newName) => resolvedName = newName);
+
+        Assert.Equal("Renamed Slides.pdf", resolvedName);
+        var downloaded = Assert.Single(summary.DownloadedFiles);
+        Assert.EndsWith("Renamed Slides.pdf", downloaded, StringComparison.Ordinal);
+
+        var skipped = Assert.Single(summary.SkippedFiles);
+        Assert.EndsWith("raced.pdf", skipped, StringComparison.Ordinal);
+        Assert.Empty(summary.FailedFiles);
     }
 
     private sealed class RecordingProgress(List<SyncProgress> target) : IProgress<SyncProgress>

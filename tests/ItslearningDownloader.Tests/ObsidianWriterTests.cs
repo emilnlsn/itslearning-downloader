@@ -206,4 +206,70 @@ public sealed class ObsidianWriterTests : IDisposable
         Assert.Single(summary.SkippedFiles);
         Assert.Equal(existingNotes, File.ReadAllText(notePath));
     }
+
+    [Fact]
+    public void WriteCourses_NormalizesNewlinesInHeading_AndDisambiguatesCollidingMdAttachment()
+    {
+        var writer = new ObsidianWriter(_tempVault);
+        var courses = new[]
+        {
+            new Course(
+                "OSDS",
+                [
+                    new Lecture(
+                        "Lecture 1\r\nPart A",
+                        new DateOnly(2026, 9, 3),
+                        "Body",
+                        [new Attachment("Lecture 1 Part A.md", "https://example.com/note.md")])
+                ])
+        };
+
+        var summary = writer.WriteCourses(courses);
+
+        var notePath = Assert.Single(summary.CreatedFiles);
+        var attachmentPath = writer.ResolveAttachmentPath("OSDS", "Lecture 1\r\nPart A", "Lecture 1 Part A.md");
+        Assert.NotEqual(notePath, attachmentPath);
+        Assert.EndsWith("Lecture 1 Part A (attachment).md", attachmentPath, StringComparison.Ordinal);
+
+        var content = File.ReadAllText(notePath);
+        Assert.Contains("# Lecture 1 Part A\n", content);
+        Assert.Contains("- [[Lecture 1 Part A (attachment).md]]", content);
+    }
+
+    [Fact]
+    public void WriteCourses_OmitsResourcesSection_WhenIncludeAttachmentLinksIsFalse()
+    {
+        var writer = new ObsidianWriter(_tempVault);
+        var courses = new[]
+        {
+            new Course(
+                "OSDS",
+                [
+                    new Lecture(
+                        "Lecture 1",
+                        new DateOnly(2026, 9, 3),
+                        "Summary.",
+                        [new Attachment("slides.pdf", "https://example.com/slides.pdf")])
+                ])
+        };
+
+        var summary = writer.WriteCourses(courses, includeAttachmentLinks: false);
+
+        var notePath = Assert.Single(summary.CreatedFiles);
+        var content = File.ReadAllText(notePath);
+        Assert.DoesNotContain("## Resources", content);
+        Assert.DoesNotContain("[[slides.pdf]]", content);
+    }
+
+    [Fact]
+    public void ResolveNotePath_SupportsRootVaultPath()
+    {
+        var rootVault = Path.GetPathRoot(Path.GetTempPath())!;
+        var writer = new ObsidianWriter(rootVault);
+
+        var notePath = writer.ResolveNotePath("OSDS", "Lecture 1");
+
+        Assert.StartsWith(rootVault, notePath, StringComparison.Ordinal);
+        Assert.EndsWith(Path.Combine("OSDS", "Lecture 1", "Lecture 1.md"), notePath, StringComparison.Ordinal);
+    }
 }

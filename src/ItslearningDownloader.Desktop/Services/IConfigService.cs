@@ -5,7 +5,7 @@ namespace ItslearningDownloader.Desktop.Services;
 /// <summary>
 /// Represents the current status of the persisted Playwright auth session file.
 /// </summary>
-public sealed record SessionStatus(bool Exists, string AuthFilePath, DateTimeOffset? LastModifiedUtc);
+public sealed record SessionStatus(bool Exists, string AuthFilePath, DateTimeOffset? LastModifiedUtc, bool IsCorrupt = false);
 
 /// <summary>
 /// Loads and saves configuration and inspects saved auth session metadata.

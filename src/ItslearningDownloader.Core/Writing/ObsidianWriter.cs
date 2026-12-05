@@ -49,25 +49,47 @@ public sealed class ObsidianWriter
     }
 
     /// <summary>
+    /// Resolves a safe attachment file name that cannot collide with the lecture's own Markdown note file.
+    /// </summary>
+    public static string ResolveSafeAttachmentFileName(string lectureTitle, string fileName)
+    {
+        var sanitizedFileName = PathSanitizer.SanitizeFileName(fileName);
+        var sanitizedLecture = PathSanitizer.SanitizeSegment(lectureTitle);
+        if (string.Equals(sanitizedFileName, $"{sanitizedLecture}.md", StringComparison.OrdinalIgnoreCase))
+        {
+            return PathSanitizer.SanitizeFileName($"{sanitizedLecture} (attachment).md");
+        }
+
+        return sanitizedFileName;
+    }
+
+    /// <summary>
     /// Resolves the target attachment file path inside a lecture directory in the vault.
     /// </summary>
     public string ResolveAttachmentPath(string courseTitle, string lectureTitle, string fileName)
     {
-        var sanitizedFileName = PathSanitizer.SanitizeFileName(fileName);
+        var safeFileName = ResolveSafeAttachmentFileName(lectureTitle, fileName);
         var directory = ResolveLectureDirectory(courseTitle, lectureTitle);
-        return EnsureWithinVault(Path.Combine(directory, sanitizedFileName));
+        return EnsureWithinVault(Path.Combine(directory, safeFileName));
     }
 
     /// <summary>
     /// Builds the Markdown note content including YAML frontmatter for course, lecture, and date.
     /// </summary>
-    public static string BuildMarkdownContent(Course course, Lecture lecture)
+    public static string BuildMarkdownContent(Course course, Lecture lecture) =>
+        BuildMarkdownContent(course, lecture, includeAttachmentLinks: true);
+
+    /// <summary>
+    /// Builds the Markdown note content including YAML frontmatter for course, lecture, date, and optional attachment links.
+    /// </summary>
+    public static string BuildMarkdownContent(Course course, Lecture lecture, bool includeAttachmentLinks)
     {
         ArgumentNullException.ThrowIfNull(course);
         ArgumentNullException.ThrowIfNull(lecture);
 
         var escapedCourse = EscapeYamlDoubleQuoted(course.Title);
         var escapedLecture = EscapeYamlDoubleQuoted(lecture.Title);
+        var headingTitle = NormalizeSingleLine(lecture.Title);
         var dateValue = lecture.Date.HasValue
             ? lecture.Date.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             : "\"\"";
@@ -81,7 +103,7 @@ public sealed class ObsidianWriter
             $"date: {dateValue}",
             "---",
             string.Empty,
-            $"# {lecture.Title}",
+            $"# {headingTitle}",
             string.Empty));
 
         if (!string.IsNullOrWhiteSpace(lecture.Content))
@@ -96,12 +118,15 @@ public sealed class ObsidianWriter
             builder.Append('\n');
         }
 
-        var attachmentLinks = BuildAttachmentWikiLinks(lecture.Attachments);
-        if (attachmentLinks.Count > 0)
+        if (includeAttachmentLinks)
         {
-            builder.Append("\n## Resources\n\n");
-            builder.Append(string.Join("\n", attachmentLinks));
-            builder.Append('\n');
+            var attachmentLinks = BuildAttachmentWikiLinks(lecture.Title, lecture.Attachments);
+            if (attachmentLinks.Count > 0)
+            {
+                builder.Append("\n## Resources\n\n");
+                builder.Append(string.Join("\n", attachmentLinks));
+                builder.Append('\n');
+            }
         }
 
         return builder.ToString();
@@ -110,10 +135,14 @@ public sealed class ObsidianWriter
     private string EnsureWithinVault(string candidatePath)
     {
         var fullPath = Path.GetFullPath(candidatePath);
-        var trimmedVault = Path.TrimEndingDirectorySeparator(_vaultPath);
-        var vaultPrefix = trimmedVault + Path.DirectorySeparatorChar;
+        var vaultPrefix = Path.EndsInDirectorySeparator(_vaultPath)
+            ? _vaultPath
+            : _vaultPath + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
 
-        if (!fullPath.StartsWith(vaultPrefix, StringComparison.Ordinal))
+        if (!fullPath.StartsWith(vaultPrefix, comparison))
         {
             throw new InvalidOperationException($"Resolved path '{fullPath}' escapes the configured vault '{_vaultPath}'.");
         }
@@ -121,7 +150,7 @@ public sealed class ObsidianWriter
         return fullPath;
     }
 
-    private static List<string> BuildAttachmentWikiLinks(IReadOnlyList<Attachment>? attachments)
+    private static List<string> BuildAttachmentWikiLinks(string lectureTitle, IReadOnlyList<Attachment>? attachments)
     {
         var links = new List<string>();
         if (attachments is null || attachments.Count == 0)
@@ -137,10 +166,10 @@ public sealed class ObsidianWriter
                 continue;
             }
 
-            var sanitizedFileName = PathSanitizer.SanitizeFileName(attachment.FileName);
-            if (seenFileNames.Add(sanitizedFileName))
+            var safeFileName = ResolveSafeAttachmentFileName(lectureTitle, attachment.FileName);
+            if (seenFileNames.Add(safeFileName))
             {
-                links.Add($"- [[{sanitizedFileName}]]");
+                links.Add($"- [[{safeFileName}]]");
             }
         }
 
@@ -150,7 +179,13 @@ public sealed class ObsidianWriter
     /// <summary>
     /// Creates Markdown files for all lectures in the given courses, skipping any files that already exist.
     /// </summary>
-    public WriteSummary WriteCourses(IEnumerable<Course> courses)
+    public WriteSummary WriteCourses(IEnumerable<Course> courses) =>
+        WriteCourses(courses, includeAttachmentLinks: true);
+
+    /// <summary>
+    /// Creates Markdown files for all lectures in the given courses, skipping any files that already exist.
+    /// </summary>
+    public WriteSummary WriteCourses(IEnumerable<Course> courses, bool includeAttachmentLinks)
     {
         ArgumentNullException.ThrowIfNull(courses);
 
@@ -171,7 +206,7 @@ public sealed class ObsidianWriter
                 var directory = Path.GetDirectoryName(filePath)!;
                 Directory.CreateDirectory(directory);
 
-                var content = BuildMarkdownContent(course, lecture);
+                var content = BuildMarkdownContent(course, lecture, includeAttachmentLinks);
                 try
                 {
                     using var stream = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -188,6 +223,15 @@ public sealed class ObsidianWriter
         }
 
         return new WriteSummary(created, skipped);
+    }
+
+    private static string NormalizeSingleLine(string value)
+    {
+        return value
+            .Replace("\r\n", " ", StringComparison.Ordinal)
+            .Replace('\r', ' ')
+            .Replace('\n', ' ')
+            .Trim();
     }
 
     private static string EscapeYamlDoubleQuoted(string value)

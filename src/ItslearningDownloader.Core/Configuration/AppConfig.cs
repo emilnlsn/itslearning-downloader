@@ -25,12 +25,22 @@ public sealed record AppConfig(string ObsidianVaultPath, string? ItslearningUrl)
 
         if (trimmed == "~")
         {
+            if (string.IsNullOrWhiteSpace(userProfile))
+            {
+                throw new InvalidOperationException("Unable to determine the user's home directory to expand '~'.");
+            }
+
             return Path.GetFullPath(userProfile);
         }
 
         if (trimmed.StartsWith("~/", StringComparison.Ordinal) ||
             trimmed.StartsWith("~\\", StringComparison.Ordinal))
         {
+            if (string.IsNullOrWhiteSpace(userProfile))
+            {
+                throw new InvalidOperationException("Unable to determine the user's home directory to expand '~'.");
+            }
+
             var relative = trimmed[2..]
                 .Replace('/', Path.DirectorySeparatorChar)
                 .Replace('\\', Path.DirectorySeparatorChar);
@@ -117,13 +127,20 @@ public sealed record AppConfig(string ObsidianVaultPath, string? ItslearningUrl)
             ? ParseEnvFileValues(File.ReadAllLines(resolvedEnvPath))
             : new Dictionary<string, string>(StringComparer.Ordinal);
 
-        var vaultPath = values.TryGetValue(VaultPathKey, out var fileVault)
-            ? fileVault
-            : Environment.GetEnvironmentVariable(VaultPathKey) ?? string.Empty;
+        var envUrl = Environment.GetEnvironmentVariable(ItslearningUrlKey);
+        var envVault = Environment.GetEnvironmentVariable(VaultPathKey);
 
-        var itslearningUrl = values.TryGetValue(ItslearningUrlKey, out var fileUrl)
-            ? fileUrl
-            : Environment.GetEnvironmentVariable(ItslearningUrlKey) ?? string.Empty;
+        var vaultPath = !string.IsNullOrWhiteSpace(envVault)
+            ? envVault
+            : values.TryGetValue(VaultPathKey, out var fileVault)
+                ? fileVault
+                : string.Empty;
+
+        var itslearningUrl = !string.IsNullOrWhiteSpace(envUrl)
+            ? envUrl
+            : values.TryGetValue(ItslearningUrlKey, out var fileUrl)
+                ? fileUrl
+                : string.Empty;
 
         return new AppConfig(vaultPath.Trim(), itslearningUrl.Trim());
     }
@@ -144,8 +161,8 @@ public sealed record AppConfig(string ObsidianVaultPath, string? ItslearningUrl)
             Directory.CreateDirectory(directory);
         }
 
-        var normalizedUrl = itslearningUrl?.Trim() ?? string.Empty;
-        var normalizedVault = obsidianVaultPath?.Trim() ?? string.Empty;
+        var normalizedUrl = StripNewlines(itslearningUrl).Trim();
+        var normalizedVault = StripNewlines(obsidianVaultPath).Trim();
 
         var existingLines = File.Exists(resolvedEnvPath)
             ? File.ReadAllLines(resolvedEnvPath).ToList()
@@ -182,7 +199,33 @@ public sealed record AppConfig(string ObsidianVaultPath, string? ItslearningUrl)
         }
 
         var content = string.Join("\n", existingLines) + "\n";
-        File.WriteAllText(resolvedEnvPath, content, Utf8NoBom);
+        var tempPath = $"{resolvedEnvPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tempPath, content, Utf8NoBom);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            File.Move(tempPath, resolvedEnvPath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup of temp file.
+            }
+
+            throw;
+        }
 
         Environment.SetEnvironmentVariable(
             ItslearningUrlKey,
@@ -201,7 +244,8 @@ public sealed record AppConfig(string ObsidianVaultPath, string? ItslearningUrl)
     {
         if (!string.IsNullOrWhiteSpace(envFilePath))
         {
-            var envDir = Path.GetDirectoryName(Path.GetFullPath(envFilePath))!;
+            var fullEnvPath = Path.GetFullPath(envFilePath.Trim());
+            var envDir = Path.GetDirectoryName(fullEnvPath) ?? fullEnvPath;
             return Path.Combine(envDir, "auth.json");
         }
 
@@ -290,20 +334,46 @@ public sealed record AppConfig(string ObsidianVaultPath, string? ItslearningUrl)
         return true;
     }
 
-    private static string FormatEnvValue(string value)
+    /// <summary>
+    /// Checks whether a .env file defines any known application configuration keys.
+    /// </summary>
+    public static bool ContainsAppKeys(string envFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(envFilePath) || !File.Exists(envFilePath))
+        {
+            return false;
+        }
+
+        var values = ParseEnvFileValues(File.ReadAllLines(envFilePath));
+        return values.ContainsKey(ItslearningUrlKey) || values.ContainsKey(VaultPathKey);
+    }
+
+    private static string StripNewlines(string? value)
     {
         if (string.IsNullOrEmpty(value))
         {
             return string.Empty;
         }
 
-        var needsQuotes = value.Any(ch => char.IsWhiteSpace(ch) || ch == '#' || ch == '"' || ch == '\'' || ch == '=');
-        if (!needsQuotes)
+        return value.Replace("\r", string.Empty, StringComparison.Ordinal)
+                    .Replace("\n", string.Empty, StringComparison.Ordinal);
+    }
+
+    private static string FormatEnvValue(string value)
+    {
+        var cleanValue = StripNewlines(value);
+        if (string.IsNullOrEmpty(cleanValue))
         {
-            return value;
+            return string.Empty;
         }
 
-        var escaped = value
+        var needsQuotes = cleanValue.Any(ch => char.IsWhiteSpace(ch) || ch == '#' || ch == '"' || ch == '\'' || ch == '=');
+        if (!needsQuotes)
+        {
+            return cleanValue;
+        }
+
+        var escaped = cleanValue
             .Replace("\\", "\\\\", StringComparison.Ordinal)
             .Replace("\"", "\\\"", StringComparison.Ordinal);
         return $"\"{escaped}\"";
@@ -311,13 +381,21 @@ public sealed record AppConfig(string ObsidianVaultPath, string? ItslearningUrl)
 
     private static void LoadEnvFile(string? envFilePath)
     {
-        if (!string.IsNullOrWhiteSpace(envFilePath) && File.Exists(envFilePath))
+        if (!string.IsNullOrWhiteSpace(envFilePath))
         {
-            DotNetEnv.Env.NoClobber().Load(envFilePath);
+            var fullPath = Path.GetFullPath(envFilePath.Trim());
+            if (File.Exists(fullPath))
+            {
+                DotNetEnv.Env.NoClobber().Load(fullPath);
+            }
+
+            return;
         }
-        else
+
+        var resolvedPath = ResolveEnvFilePath();
+        if (File.Exists(resolvedPath))
         {
-            DotNetEnv.Env.NoClobber().TraversePath().Load();
+            DotNetEnv.Env.NoClobber().Load(resolvedPath);
         }
     }
 }

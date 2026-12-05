@@ -13,12 +13,15 @@ namespace ItslearningDownloader.Desktop.ViewModels;
 /// </summary>
 public sealed partial class MainWindowViewModel : ObservableObject
 {
+    public const int MaxActivityLogEntries = 1000;
+
     private readonly IConfigService _configService;
     private readonly IPlatformService _platformService;
     private readonly IBrowserSetupService _browserSetupService;
     private readonly ISyncService _syncService;
     private readonly IUiDispatcher _uiDispatcher;
     private CancellationTokenSource? _operationCts;
+    private long _operationSequence;
 
     public MainWindowViewModel(
         IConfigService configService,
@@ -345,11 +348,36 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanCancel))]
     private void Cancel()
     {
-        if (_operationCts is { IsCancellationRequested: false } cts)
+        try
         {
-            StatusMessage = "Cancelling...";
-            AppendLog(SyncProgressLevel.Warning, "Cancellation requested...");
-            cts.Cancel();
+            if (_operationCts is { IsCancellationRequested: false } cts)
+            {
+                StatusMessage = "Cancelling...";
+                AppendLog(SyncProgressLevel.Warning, "Cancellation requested...");
+                cts.Cancel();
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+            // Operation already finished.
+        }
+    }
+
+    /// <summary>
+    /// Requests cancellation for any in-flight background operation (used when closing the window).
+    /// </summary>
+    public void CancelCurrentOperation()
+    {
+        try
+        {
+            if (_operationCts is { IsCancellationRequested: false } cts)
+            {
+                cts.Cancel();
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+            // Operation already finished.
         }
     }
 
@@ -448,19 +476,32 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _operationCts = cts;
         CanCancel = true;
 
-        var progress = new DispatcherProgress(_uiDispatcher, HandleProgress);
+        var opId = ++_operationSequence;
+        var acceptProgress = true;
+        var progress = new DispatcherProgress(_uiDispatcher, value =>
+        {
+            if (!acceptProgress || opId != _operationSequence)
+            {
+                return;
+            }
+
+            HandleProgress(value);
+        });
 
         try
         {
             await action(progress, cts.Token);
+            acceptProgress = false;
         }
         catch (OperationCanceledException)
         {
+            acceptProgress = false;
             StatusMessage = "Operation cancelled.";
             AppendLog(SyncProgressLevel.Warning, "Operation cancelled.");
         }
         catch (Exception ex) when (_browserSetupService.IsMissingBrowserError(ex))
         {
+            acceptProgress = false;
             IsChromiumMissing = true;
             ChromiumStatusText = "Playwright Chromium browser is missing. Click 'Install Chromium' to download it.";
             StatusMessage = "Playwright Chromium browser is missing.";
@@ -468,11 +509,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            acceptProgress = false;
             StatusMessage = "Operation failed.";
             SurfaceError(ex.Message, ex);
         }
         finally
         {
+            acceptProgress = false;
             CanCancel = false;
             _operationCts = null;
             IsBusy = false;
@@ -564,12 +607,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void RefreshSessionStatus()
     {
         var status = _configService.GetSessionStatus();
-        HasSavedSession = status.Exists;
-        SessionStatusText = status.Exists
-            ? status.LastModifiedUtc.HasValue
-                ? $"Session saved (auth.json · {status.LastModifiedUtc.Value.ToLocalTime():g})"
-                : "Session saved (auth.json)"
-            : "No saved session (auth.json missing)";
+        HasSavedSession = status.Exists && !status.IsCorrupt;
+        SessionStatusText = status.IsCorrupt
+            ? "Saved session corrupted (sign in again)"
+            : status.Exists
+                ? status.LastModifiedUtc.HasValue
+                    ? $"Session saved (auth.json · {status.LastModifiedUtc.Value.ToLocalTime():g})"
+                    : "Session saved (auth.json)"
+                : "No saved session (auth.json missing)";
     }
 
     private void ResetSummary()
@@ -655,6 +700,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void AppendLog(SyncProgressLevel level, string message)
     {
+        if (ActivityLog.Count >= MaxActivityLogEntries)
+        {
+            var oldest = ActivityLog[0];
+            ActivityLog.RemoveAt(0);
+            if (FilteredActivityLog.Count > 0 && ReferenceEquals(FilteredActivityLog[0], oldest))
+            {
+                FilteredActivityLog.RemoveAt(0);
+            }
+        }
+
         var entry = new ActivityLogEntry(DateTimeOffset.Now, level, message);
         ActivityLog.Add(entry);
         if (ShouldIncludeInFilteredLog(entry))
