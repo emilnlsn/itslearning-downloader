@@ -129,6 +129,10 @@ public sealed class AttachmentDownloadTests : IDisposable
     [InlineData("text/html; charset=utf-8", null, "slides.pdf", false)]
     [InlineData("text/html; charset=utf-8", "attachment; filename=\"report.html\"", "report.html", true)]
     [InlineData("text/html; charset=utf-8", null, "index.html", true)]
+    [InlineData(null, "attachment; filename*=UTF-8''Dataset_Diabetes.xlsx", "Dataset_Diabetes.xlsx", true)]
+    [InlineData("", "attachment; filename*=UTF-8''Dataset_Diabetes.xlsx", "Dataset_Diabetes.xlsx", true)]
+    [InlineData("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", null, "Dataset_Diabetes.xlsx", true)]
+    [InlineData("text/html; charset=utf-8", null, "Dataset_Diabetes.xlsx", false)]
     public void IsFilePayload_DistinguishesBinaryOrAttachmentPayloadsFromHtmlPages(
         string? contentType,
         string? contentDisposition,
@@ -138,6 +142,128 @@ public sealed class AttachmentDownloadTests : IDisposable
         var actual = ItslearningCourseFetcher.IsFilePayload(contentType, contentDisposition, fileName);
 
         Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData(
+        "https://excel.officeapps.live.com/x/_layouts/xlviewerinternal.aspx?ui=en-US&rs=da-DK&WOPISrc=https%3A%2F%2Feu1wopi.itslearning.com%2Fwopi%2Ffiles%2F12345",
+        "tok123",
+        "https://eu1wopi.itslearning.com/wopi/files/12345/contents?access_token=tok123")]
+    [InlineData(
+        "https://word-view.officeapps.live.com/wv/wordviewerframe.aspx?wopisrc=https%3A%2F%2Feu1wopi.itslearning.com%2Fwopi%2Ffiles%2Fabc%2F&embed=1",
+        "tok_abc-123",
+        "https://eu1wopi.itslearning.com/wopi/files/abc/contents?access_token=tok_abc-123")]
+    [InlineData(
+        "https://powerpoint.officeapps.live.com/p/PowerPointFrame.aspx?WopiSrc=https%3A%2F%2Feu1wopi.itslearning.com%2Fwopi%2Ffiles%2F99%3Fver%3D2",
+        "abc+def/ghi=",
+        "https://eu1wopi.itslearning.com/wopi/files/99/contents?ver=2&access_token=abc%2Bdef%2Fghi%3D")]
+    [InlineData(
+        "https://excel.officeapps.live.com/x/_layouts/xlviewerinternal.aspx?WOPISrc=https%3A%2F%2Feu1wopi.itslearning.com%2Fwopi%2Ffiles%2Ffile%2Bname%2Fcontents%2F%3Ffoo%3Dbar",
+        "  tok  ",
+        "https://eu1wopi.itslearning.com/wopi/files/file+name/contents?foo=bar&access_token=tok")]
+    public void TryBuildWopiContentsUrl_BuildsTokenizedContentsUrl_ForValidOfficeOnlineActions(
+        string formActionUrl,
+        string accessToken,
+        string expected)
+    {
+        var actual = ItslearningCourseFetcher.TryBuildWopiContentsUrl(formActionUrl, accessToken);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData(null, "tok")]
+    [InlineData("", "tok")]
+    [InlineData("   ", "tok")]
+    [InlineData("not-a-url", "tok")]
+    [InlineData("/relative/path?WOPISrc=https%3A%2F%2Feu1wopi.itslearning.com%2Fwopi%2Ffiles%2F1", "tok")]
+    [InlineData("ftp://excel.officeapps.live.com/view?WOPISrc=https%3A%2F%2Feu1wopi.itslearning.com%2Fwopi%2Ffiles%2F1", "tok")]
+    [InlineData("https://excel.officeapps.live.com/x/_layouts/xlviewerinternal.aspx?ui=en-US", "tok")]
+    [InlineData("https://excel.officeapps.live.com/x/_layouts/xlviewerinternal.aspx?WOPISrc=", "tok")]
+    [InlineData("https://excel.officeapps.live.com/x/_layouts/xlviewerinternal.aspx?WOPISrc=javascript%3Aalert(1)", "tok")]
+    [InlineData("https://excel.officeapps.live.com/x/_layouts/xlviewerinternal.aspx?WOPISrc=%ZZ", "tok")]
+    [InlineData("https://excel.officeapps.live.com/x/_layouts/xlviewerinternal.aspx?WOPISrc=https%3A%2F%2Feu1wopi.itslearning.com%2Fwopi%2Ffiles%2F1", null)]
+    [InlineData("https://excel.officeapps.live.com/x/_layouts/xlviewerinternal.aspx?WOPISrc=https%3A%2F%2Feu1wopi.itslearning.com%2Fwopi%2Ffiles%2F1", "")]
+    [InlineData("https://excel.officeapps.live.com/x/_layouts/xlviewerinternal.aspx?WOPISrc=https%3A%2F%2Feu1wopi.itslearning.com%2Fwopi%2Ffiles%2F1", "   ")]
+    public void TryBuildWopiContentsUrl_ReturnsNull_ForInvalidInputs(
+        string? formActionUrl,
+        string? accessToken)
+    {
+        var actual = ItslearningCourseFetcher.TryBuildWopiContentsUrl(formActionUrl, accessToken);
+
+        Assert.Null(actual);
+    }
+
+    [Theory]
+    [InlineData(
+        "https://excel.officeapps.live.com/x/_layouts/xlviewerinternal.aspx?WOPISrc=https%3A%2F%2Feu1wopi.itslearning.com%2Fwopi%2Ffiles%2F12345",
+        "tok+1/2=",
+        "https://eu1wopi.itslearning.com/wopi/files/12345?access_token=tok%2B1%2F2%3D")]
+    [InlineData(
+        "https://word-view.officeapps.live.com/wv/wordviewerframe.aspx?wopisrc=https%3A%2F%2Feu1wopi.itslearning.com%2Fwopi%2Ffiles%2F99%3Fver%3D2",
+        "tok_99-a",
+        "https://eu1wopi.itslearning.com/wopi/files/99?ver=2&access_token=tok_99-a")]
+    public void TryBuildWopiCheckFileInfoUrl_BuildsTokenizedCheckFileInfoUrl(
+        string formActionUrl,
+        string accessToken,
+        string expected)
+    {
+        var actual = ItslearningCourseFetcher.TryBuildWopiCheckFileInfoUrl(formActionUrl, accessToken);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData(null, "tok")]
+    [InlineData("https://excel.officeapps.live.com/x/_layouts/xlviewerinternal.aspx", "tok")]
+    [InlineData("https://excel.officeapps.live.com/x/_layouts/xlviewerinternal.aspx?WOPISrc=ftp%3A%2F%2Fexample.com%2Ffile", "tok")]
+    [InlineData("https://excel.officeapps.live.com/x/_layouts/xlviewerinternal.aspx?WOPISrc=https%3A%2F%2Feu1wopi.itslearning.com%2Fwopi%2Ffiles%2F1", "")]
+    public void TryBuildWopiCheckFileInfoUrl_ReturnsNull_ForInvalidInputs(
+        string? formActionUrl,
+        string? accessToken)
+    {
+        var actual = ItslearningCourseFetcher.TryBuildWopiCheckFileInfoUrl(formActionUrl, accessToken);
+
+        Assert.Null(actual);
+    }
+
+    [Theory]
+    [InlineData(
+        """{"BaseFileName":"Dataset_Diabetes.xlsx","DownloadUrl":"https://eu1wopi.itslearning.com/download/123?sig=a%2Bb"}""",
+        "https://eu1wopi.itslearning.com/download/123?sig=a%2Bb")]
+    [InlineData(
+        """{"downloadUrl":"  https://eu1wopi.itslearning.com/download/456  "}""",
+        "https://eu1wopi.itslearning.com/download/456")]
+    [InlineData(
+        """{"DOWNLOADURL":"http://localhost:8080/files/data.xlsx"}""",
+        "http://localhost:8080/files/data.xlsx")]
+    public void TryExtractWopiDownloadUrl_ExtractsValidHttpDownloadUrl_CaseInsensitively(
+        string checkFileInfoJson,
+        string expected)
+    {
+        var actual = ItslearningCourseFetcher.TryExtractWopiDownloadUrl(checkFileInfoJson);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("{not-json")]
+    [InlineData("[]")]
+    [InlineData("\"https://example.com/file.xlsx\"")]
+    [InlineData("""{"BaseFileName":"Dataset_Diabetes.xlsx"}""")]
+    [InlineData("""{"DownloadUrl":null}""")]
+    [InlineData("""{"DownloadUrl":123}""")]
+    [InlineData("""{"DownloadUrl":""}""")]
+    [InlineData("""{"DownloadUrl":"/relative/download"}""")]
+    [InlineData("""{"DownloadUrl":"javascript:alert(1)"}""")]
+    public void TryExtractWopiDownloadUrl_ReturnsNull_ForMissingInvalidOrMalformedJson(string? checkFileInfoJson)
+    {
+        var actual = ItslearningCourseFetcher.TryExtractWopiDownloadUrl(checkFileInfoJson);
+
+        Assert.Null(actual);
     }
 
     [Fact]

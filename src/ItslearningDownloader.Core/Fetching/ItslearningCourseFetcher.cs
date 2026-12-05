@@ -62,6 +62,139 @@ public sealed class ItslearningCourseFetcher : ICourseFetcher
     }
 
     /// <summary>
+    /// Builds a tokenized WOPI <c>/contents</c> download URL from an Office Online form action URL and access token.
+    /// </summary>
+    public static string? TryBuildWopiContentsUrl(string? formActionUrl, string? accessToken) =>
+        TryBuildWopiUrl(formActionUrl, accessToken, appendContents: true);
+
+    /// <summary>
+    /// Builds a tokenized WOPI <c>CheckFileInfo</c> URL from an Office Online form action URL and access token.
+    /// </summary>
+    public static string? TryBuildWopiCheckFileInfoUrl(string? formActionUrl, string? accessToken) =>
+        TryBuildWopiUrl(formActionUrl, accessToken, appendContents: false);
+
+    /// <summary>
+    /// Extracts a valid HTTP(S) <c>DownloadUrl</c> property from a WOPI <c>CheckFileInfo</c> JSON payload.
+    /// </summary>
+    public static string? TryExtractWopiDownloadUrl(string? checkFileInfoJson)
+    {
+        if (string.IsNullOrWhiteSpace(checkFileInfoJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(checkFileInfoJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            foreach (var property in doc.RootElement.EnumerateObject())
+            {
+                if (!string.Equals(property.Name, "DownloadUrl", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (property.Value.ValueKind != JsonValueKind.String)
+                {
+                    return null;
+                }
+
+                var rawUrl = property.Value.GetString()?.Trim();
+                return !string.IsNullOrWhiteSpace(rawUrl) &&
+                       Uri.TryCreate(rawUrl, UriKind.Absolute, out var downloadUri) &&
+                       IsHttpUri(downloadUri)
+                    ? rawUrl
+                    : null;
+            }
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        return null;
+    }
+
+    private static string? TryBuildWopiUrl(string? formActionUrl, string? accessToken, bool appendContents)
+    {
+        if (string.IsNullOrWhiteSpace(formActionUrl) || string.IsNullOrWhiteSpace(accessToken))
+        {
+            return null;
+        }
+
+        if (!Uri.TryCreate(formActionUrl.Trim(), UriKind.Absolute, out var actionUri) || !IsHttpUri(actionUri))
+        {
+            return null;
+        }
+
+        var wopiSrc = TryExtractWopiSrcParameter(actionUri);
+        if (string.IsNullOrWhiteSpace(wopiSrc) ||
+            !Uri.TryCreate(wopiSrc.Trim(), UriKind.Absolute, out var wopiUri) ||
+            !IsHttpUri(wopiUri))
+        {
+            return null;
+        }
+
+        var builder = new UriBuilder(wopiUri) { Fragment = string.Empty };
+        if (appendContents)
+        {
+            var trimmedPath = builder.Path.TrimEnd('/');
+            builder.Path = trimmedPath.EndsWith("/contents", StringComparison.OrdinalIgnoreCase)
+                ? trimmedPath
+                : $"{trimmedPath}/contents";
+        }
+
+        var escapedToken = Uri.EscapeDataString(accessToken.Trim());
+        var existingQuery = builder.Query.TrimStart('?');
+        builder.Query = string.IsNullOrEmpty(existingQuery)
+            ? $"access_token={escapedToken}"
+            : $"{existingQuery}&access_token={escapedToken}";
+
+        return builder.Uri.AbsoluteUri;
+    }
+
+    private static string? TryExtractWopiSrcParameter(Uri actionUri)
+    {
+        var query = actionUri.Query.TrimStart('?');
+        if (string.IsNullOrEmpty(query))
+        {
+            return null;
+        }
+
+        foreach (var segment in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eqIndex = segment.IndexOf('=');
+            if (eqIndex <= 0)
+            {
+                continue;
+            }
+
+            try
+            {
+                var key = Uri.UnescapeDataString(segment[..eqIndex]);
+                if (string.Equals(key, "WOPISrc", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Uri.UnescapeDataString(segment[(eqIndex + 1)..]);
+                }
+            }
+            catch (UriFormatException)
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsHttpUri(Uri uri) =>
+        string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Fetches lightweight summaries of available courses without downloading plans or attachments.
     /// </summary>
     public Task<IReadOnlyList<CourseSummary>> FetchCourseListAsync(
@@ -461,46 +594,69 @@ public sealed class ItslearningCourseFetcher : ICourseFetcher
             return;
         }
 
-        // Tier 2: Open the viewer page and resolve the DownloadRedirect.ashx link inside the resource iframe.
+        // Tier 2: Open the viewer page and resolve either the DownloadRedirect.ashx link or a WOPI Office Online form inside the resource iframe.
         await page.GotoAsync(attachment.DownloadUrl, new PageGotoOptions
         {
             WaitUntil = WaitUntilState.DOMContentLoaded
         }).WaitAsync(cancellationToken);
 
-        var extensionDownloadLocator = page
-            .FrameLocator("iframe#ctl00_ContentPlaceHolder_ExtensionIframe")
-            .Locator("#ctl00_ctl00_MainFormContent_DownloadLinkForViewType, a[href*=\"DownloadRedirect.ashx\"], a[download]")
-            .First;
+        const string directDownloadSelector =
+            "#ctl00_ctl00_MainFormContent_DownloadLinkForViewType, a[href*=\"DownloadRedirect.ashx\"], a[download]";
+        const string previewIframeSelector =
+            "iframe#ctl00_ctl00_MainFormContent_PreviewIframe_FilePreviewIframe";
+        const string extensionReadySelector = $"{directDownloadSelector}, {previewIframeSelector}";
+
+        var extensionFrame = page.FrameLocator("iframe#ctl00_ContentPlaceHolder_ExtensionIframe");
+        var extensionReadyTimedOut = false;
 
         try
         {
-            await extensionDownloadLocator.WaitForAsync(new LocatorWaitForOptions
+            await extensionFrame.Locator(extensionReadySelector).First.WaitForAsync(new LocatorWaitForOptions
             {
                 State = WaitForSelectorState.Attached,
                 Timeout = 12_000
             }).WaitAsync(cancellationToken);
 
-            var href = await extensionDownloadLocator.GetAttributeAsync("href").WaitAsync(cancellationToken);
-            if (!string.IsNullOrWhiteSpace(href))
+            var extensionDownloadLocator = extensionFrame.Locator(directDownloadSelector).First;
+            if (await extensionDownloadLocator.CountAsync().WaitAsync(cancellationToken) > 0)
             {
-                var frameBaseUrl = page.Frames
-                    .FirstOrDefault(f => f.Url.Contains("resource.itslearning.com", StringComparison.OrdinalIgnoreCase))
-                    ?.Url ?? page.Url;
-
-                if (Uri.TryCreate(new Uri(frameBaseUrl), href, out var resolvedUri) &&
-                    await TrySaveApiResponseAsync(page.Context.APIRequest, resolvedUri.ToString(), attachment.FileName, tempPath, cancellationToken))
+                var href = await extensionDownloadLocator.GetAttributeAsync("href").WaitAsync(cancellationToken);
+                if (!string.IsNullOrWhiteSpace(href))
                 {
-                    return;
+                    var frameBaseUrl = page.Frames
+                        .FirstOrDefault(f => f.Url.Contains("resource.itslearning.com/File/", StringComparison.OrdinalIgnoreCase))
+                        ?.Url
+                        ?? page.Frames
+                            .FirstOrDefault(f => f.Url.Contains("resource.itslearning.com", StringComparison.OrdinalIgnoreCase))
+                            ?.Url
+                        ?? page.Url;
+
+                    if (Uri.TryCreate(new Uri(frameBaseUrl), href, out var resolvedUri) &&
+                        await TrySaveApiResponseAsync(page.Context.APIRequest, resolvedUri.ToString(), attachment.FileName, tempPath, cancellationToken))
+                    {
+                        return;
+                    }
                 }
             }
         }
         catch (TimeoutException)
         {
-            // Fall through to click-based Playwright download fallback.
+            extensionReadyTimedOut = true;
         }
         catch (PlaywrightException)
         {
-            // Fall through to click-based Playwright download fallback.
+            // Fall through to WOPI inspection or click-based Playwright download fallback.
+        }
+
+        if (await TryDownloadWopiAttachmentAsync(
+                page,
+                extensionFrame,
+                attachment,
+                tempPath,
+                waitForPreviewIframe: !extensionReadyTimedOut,
+                cancellationToken))
+        {
+            return;
         }
 
         // Tier 3: Fall back to clicking a download button/link and waiting for Playwright's download event.
@@ -516,6 +672,141 @@ public sealed class ItslearningCourseFetcher : ICourseFetcher
             new PageRunAndWaitForDownloadOptions { Timeout = 30_000 }).WaitAsync(cancellationToken);
 
         await download.SaveAsAsync(tempPath).WaitAsync(cancellationToken);
+    }
+
+    private static async Task<bool> TryDownloadWopiAttachmentAsync(
+        IPage page,
+        IFrameLocator extensionFrame,
+        Attachment attachment,
+        string tempPath,
+        bool waitForPreviewIframe,
+        CancellationToken cancellationToken)
+    {
+        const string wopiFormSelector =
+            "form#office_form, form[name=\"office_form\"], form[action*=\"WOPISrc\" i]";
+
+        string? action = null;
+        string? accessToken = null;
+
+        if (waitForPreviewIframe)
+        {
+            var previewForm = extensionFrame
+                .FrameLocator("iframe#ctl00_ctl00_MainFormContent_PreviewIframe_FilePreviewIframe")
+                .Locator(wopiFormSelector)
+                .First;
+
+            try
+            {
+                await previewForm.WaitForAsync(new LocatorWaitForOptions
+                {
+                    State = WaitForSelectorState.Attached,
+                    Timeout = 12_000
+                }).WaitAsync(cancellationToken);
+
+                var tokenInput = previewForm.Locator("input[name=\"access_token\"]").First;
+                await tokenInput.WaitForAsync(new LocatorWaitForOptions
+                {
+                    State = WaitForSelectorState.Attached,
+                    Timeout = 5_000
+                }).WaitAsync(cancellationToken);
+
+                action = await previewForm.GetAttributeAsync("action", new LocatorGetAttributeOptions { Timeout = 5_000 })
+                    .WaitAsync(cancellationToken);
+                accessToken = await tokenInput.GetAttributeAsync("value", new LocatorGetAttributeOptions { Timeout = 5_000 })
+                    .WaitAsync(cancellationToken);
+            }
+            catch (TimeoutException)
+            {
+                // Fall back to scanning frames below.
+            }
+            catch (PlaywrightException)
+            {
+                // Fall back to scanning frames below.
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(action) || string.IsNullOrWhiteSpace(accessToken))
+        {
+            foreach (var frame in page.Frames)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var form = frame.Locator(wopiFormSelector).First;
+                    if (await form.CountAsync().WaitAsync(cancellationToken) == 0)
+                    {
+                        continue;
+                    }
+
+                    var tokenInput = form.Locator("input[name=\"access_token\"]").First;
+                    if (await tokenInput.CountAsync().WaitAsync(cancellationToken) == 0)
+                    {
+                        continue;
+                    }
+
+                    var candidateAction = await form.GetAttributeAsync("action", new LocatorGetAttributeOptions { Timeout = 2_000 })
+                        .WaitAsync(cancellationToken);
+                    var candidateToken = await tokenInput.GetAttributeAsync("value", new LocatorGetAttributeOptions { Timeout = 2_000 })
+                        .WaitAsync(cancellationToken);
+
+                    if (!string.IsNullOrWhiteSpace(candidateAction) && !string.IsNullOrWhiteSpace(candidateToken))
+                    {
+                        action = candidateAction;
+                        accessToken = candidateToken;
+                        break;
+                    }
+                }
+                catch (TimeoutException)
+                {
+                    // Continue probing remaining frames.
+                }
+                catch (PlaywrightException)
+                {
+                    // Frame navigated or detached; continue probing remaining frames.
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(action) || string.IsNullOrWhiteSpace(accessToken))
+        {
+            return false;
+        }
+
+        try
+        {
+            var contentsUrl = TryBuildWopiContentsUrl(action, accessToken);
+            if (contentsUrl is not null &&
+                await TrySaveApiResponseAsync(page.Context.APIRequest, contentsUrl, attachment.FileName, tempPath, cancellationToken))
+            {
+                return true;
+            }
+
+            var checkFileInfoUrl = TryBuildWopiCheckFileInfoUrl(action, accessToken);
+            if (checkFileInfoUrl is not null)
+            {
+                var infoResponse = await page.Context.APIRequest.GetAsync(checkFileInfoUrl).WaitAsync(cancellationToken);
+                if (infoResponse.Ok)
+                {
+                    var infoJson = await infoResponse.TextAsync().WaitAsync(cancellationToken);
+                    var downloadUrl = TryExtractWopiDownloadUrl(infoJson);
+                    if (downloadUrl is not null &&
+                        await TrySaveApiResponseAsync(page.Context.APIRequest, downloadUrl, attachment.FileName, tempPath, cancellationToken))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+        catch (PlaywrightException)
+        {
+            return false;
+        }
+
+        return false;
     }
 
     private static async Task<bool> TrySaveApiResponseAsync(
